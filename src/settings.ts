@@ -1,4 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
+import type { FuzzyTolerance } from "./fuzzy";
 import type GlobalSearchPlugin from "./main";
 
 export interface GlobalSearchSettings {
@@ -8,7 +9,7 @@ export interface GlobalSearchSettings {
   showTagChipsForText: boolean;
   showRibbonIcon: boolean;
   searchFrontmatter: boolean;
-  fuzzySearch: boolean;
+  fuzzyTolerance: FuzzyTolerance;
 }
 
 export const DEFAULT_SETTINGS: GlobalSearchSettings = {
@@ -18,7 +19,7 @@ export const DEFAULT_SETTINGS: GlobalSearchSettings = {
   showTagChipsForText: true,
   showRibbonIcon: true,
   searchFrontmatter: true,
-  fuzzySearch: true,
+  fuzzyTolerance: "strict",
 };
 
 export class GlobalSearchSettingTab extends PluginSettingTab {
@@ -92,15 +93,19 @@ export class GlobalSearchSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Typo-tolerant fuzzy search")
+      .setName("Fuzzy typo tolerance")
       .setDesc(
-        "Fall back to fuzzy word matching (1–2 edits) when a search word (4+ characters) has no exact match."
+        "Fallback matching when an unquoted word has no exact hit. Strict skips 4-letter words (prevents nike matching bike)."
       )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.fuzzySearch)
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("off", "Off (exact only)")
+          .addOption("strict", "Strict (5+ chars: 1 edit, 9+: 2)")
+          .addOption("balanced", "Balanced (5–6 chars: 1 edit, 7+: 2)")
+          .addOption("loose", "Loose (4–6 chars: 1 edit, 7+: 2)")
+          .setValue(this.plugin.settings.fuzzyTolerance)
           .onChange(async (value) => {
-            this.plugin.settings.fuzzySearch = value;
+            this.plugin.settings.fuzzyTolerance = value as FuzzyTolerance;
             await this.plugin.saveSettings();
           })
       );

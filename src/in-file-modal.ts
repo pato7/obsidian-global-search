@@ -87,7 +87,7 @@ export class InFileSearchModal extends Modal {
 
     const output = searchLinesInFile(this.content, rawQuery, {
       limit: 200,
-      fuzzySearch: this.plugin.settings.fuzzySearch,
+      fuzzyTolerance: this.plugin.settings.fuzzyTolerance,
     });
 
     this.results = output.results;

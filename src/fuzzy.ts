@@ -1,22 +1,46 @@
+export type FuzzyTolerance = "off" | "strict" | "balanced" | "loose";
+
 const WORD_TOKEN_REGEX = /[\p{L}\p{N}]+/gu;
+const URL_REGEX = /\b(?:https?:\/\/|www\.)[^\s<>()"'\]]+/gi;
 
 /**
- * Maximum allowed edit distance for typo-tolerant matching.
- * Returns 0 for short words (< 4 chars) to avoid noisy false positives.
+ * Maximum allowed edit distance for typo-tolerant matching based on the
+ * selected tolerance preset.
+ * - "off": disabled
+ * - "strict" (default): <=4 -> 0, 5..8 -> 1, 9+ -> 2 (avoids nike <-> bike)
+ * - "balanced": <=4 -> 0, 5..6 -> 1, 7+ -> 2
+ * - "loose": <=3 -> 0, 4..6 -> 1, 7+ -> 2
  */
-export function maxFuzzyDistance(termLength: number): number {
-  if (termLength < 4) return 0;
-  if (termLength <= 6) return 1;
+export function maxFuzzyDistance(
+  termLength: number,
+  tolerance: FuzzyTolerance = "strict"
+): number {
+  if (tolerance === "off") return 0;
+  if (tolerance === "loose") {
+    if (termLength < 4) return 0;
+    if (termLength <= 6) return 1;
+    return 2;
+  }
+  if (tolerance === "balanced") {
+    if (termLength <= 4) return 0;
+    if (termLength <= 6) return 1;
+    return 2;
+  }
+  // strict
+  if (termLength <= 4) return 0;
+  if (termLength <= 8) return 1;
   return 2;
 }
 
 /**
- * Extract unique normalized word tokens (length >= 3) for fuzzy lookup.
+ * Extract unique normalized word tokens (length >= 3) for fuzzy lookup,
+ * ignoring URLs so link path fragments never trigger false fuzzy hits.
  */
 export function extractFuzzyWords(normalizedText: string): string[] {
   if (!normalizedText) return [];
+  const withoutUrls = normalizedText.replace(URL_REGEX, " ");
   const words = new Set<string>();
-  const matches = normalizedText.match(WORD_TOKEN_REGEX);
+  const matches = withoutUrls.match(WORD_TOKEN_REGEX);
   if (!matches) return [];
   for (const w of matches) {
     if (w.length >= 3) {
@@ -99,9 +123,10 @@ export interface FuzzyMatchResult {
  */
 export function findBestFuzzyMatch(
   normTerm: string,
-  candidates: string[]
+  candidates: string[],
+  tolerance: FuzzyTolerance = "strict"
 ): FuzzyMatchResult | null {
-  const maxDist = maxFuzzyDistance(normTerm.length);
+  const maxDist = maxFuzzyDistance(normTerm.length, tolerance);
   if (maxDist === 0 || candidates.length === 0) return null;
 
   let bestWord: string | null = null;

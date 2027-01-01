@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   boundedDamerauLevenshtein,
+  extractFuzzyWords,
   findBestFuzzyMatch,
   maxFuzzyDistance,
 } from "../src/fuzzy";
@@ -370,37 +371,70 @@ test("searchDocuments boosts matches in H1 over H2 over H3 over plain body", () 
   );
 });
 
-test("boundedDamerauLevenshtein and findBestFuzzyMatch handle typos and transpositions", () => {
-  assert.equal(maxFuzzyDistance(3), 0);
-  assert.equal(maxFuzzyDistance(5), 1);
-  assert.equal(maxFuzzyDistance(8), 2);
+test("boundedDamerauLevenshtein and findBestFuzzyMatch honor tolerance presets and skip URLs", () => {
+  // Default strict preset prevents 4-letter false positives like nike <-> bike
+  assert.equal(maxFuzzyDistance(4, "strict"), 0);
+  assert.equal(maxFuzzyDistance(5, "strict"), 1);
+  assert.equal(maxFuzzyDistance(8, "strict"), 1);
+  assert.equal(maxFuzzyDistance(9, "strict"), 2);
+
+  assert.equal(maxFuzzyDistance(4, "balanced"), 0);
+  assert.equal(maxFuzzyDistance(7, "balanced"), 2);
+
+  assert.equal(maxFuzzyDistance(4, "loose"), 1);
+  assert.equal(maxFuzzyDistance(4, "off"), 0);
 
   assert.equal(boundedDamerauLevenshtein("salomn", "salomon", 1), 1); // deletion
   assert.equal(boundedDamerauLevenshtein("saloomn", "salomon", 2), 1); // transposition
   assert.equal(boundedDamerauLevenshtein("barcelna", "barcelona", 2), 1); // missing char
   assert.equal(boundedDamerauLevenshtein("abcdef", "zzzzzz", 2), 3); // early exit > maxDist
 
-  const match = findBestFuzzyMatch("saloomn", ["bunda", "salomon", "barcelona"]);
+  const match = findBestFuzzyMatch("saloomn", ["bunda", "salomon", "barcelona"], "strict");
   assert.deepEqual(match, { word: "salomon", distance: 1 });
-  assert.equal(findBestFuzzyMatch("cat", ["car", "cap", "can"]), null); // < 4 chars ignored
+  assert.equal(findBestFuzzyMatch("nike", ["bike", "like", "nice"], "strict"), null);
+  assert.deepEqual(findBestFuzzyMatch("nike", ["bike"], "loose"), { word: "bike", distance: 1 });
+
+  // URL fragments are excluded from fuzzy word extraction
+  const words = extractFuzzyWords(
+    "northwave extreme https://www.northwave.com/en/bike/outlet-bike/shoes www.example.org/nike"
+  );
+  assert.ok(words.includes("northwave"));
+  assert.ok(!words.includes("bike"));
+  assert.ok(!words.includes("nike"));
 });
 
-test("searchDocuments falls back to fuzzy matching and ranks exact above fuzzy", () => {
-  // Typo matches Salomon XT-6 when fuzzySearch is enabled
+test("splitFrontmatter handles UTF-8 BOM before YAML delimiter", () => {
+  const bomRaw = "\uFEFF---\ntags:\n  - oblecenie/topanky\n---\n\n# Northwave\nBody";
+  const { body, bodyLineOffset } = splitFrontmatter(bomRaw);
+  assert.equal(bodyLineOffset, 4);
+  assert.equal(body.trim(), "# Northwave\nBody");
+});
+
+test("searchDocuments falls back to fuzzy matching and flags fuzzy results", () => {
+  // Typo matches Salomon XT-6 when fuzzyTolerance is strict (default)
   const typoRes = searchDocuments(SAMPLE_DOCS, "saloomn", {
     limit: 10,
     searchFrontmatter: true,
-    fuzzySearch: true,
+    fuzzyTolerance: "strict",
   });
   assert.equal(typoRes.total, 1);
   assert.equal(typoRes.results[0].doc.basename, "Salomon XT-6");
+  assert.equal(typoRes.results[0].isFuzzy, true);
   assert.ok(typoRes.results[0].titleRanges.length > 0);
 
-  // Disabled fuzzySearch returns no hits for typo
+  // Exact match is not flagged fuzzy
+  const exactRes = searchDocuments(SAMPLE_DOCS, "salomon", {
+    limit: 10,
+    searchFrontmatter: true,
+    fuzzyTolerance: "strict",
+  });
+  assert.equal(exactRes.results[0].isFuzzy, false);
+
+  // Disabled fuzzyTolerance returns no hits for typo
   const noFuzzy = searchDocuments(SAMPLE_DOCS, "saloomn", {
     limit: 10,
     searchFrontmatter: true,
-    fuzzySearch: false,
+    fuzzyTolerance: "off",
   });
   assert.equal(noFuzzy.total, 0);
 

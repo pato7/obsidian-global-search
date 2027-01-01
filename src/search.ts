@@ -1,4 +1,4 @@
-import { extractFuzzyWords, findBestFuzzyMatch } from "./fuzzy";
+import { FuzzyTolerance, extractFuzzyWords, findBestFuzzyMatch } from "./fuzzy";
 import { TextRange, buildNormalizedWithMap, findHighlightRanges, normalizeText } from "./normalize";
 import { PropertyToken, QueryToken, TagToken, TextToken, parseQuery } from "./query";
 
@@ -69,12 +69,14 @@ export interface SearchResult {
   matchedTags: string[];
   matchedProperties: MatchedProperty[];
   matchLine: number | null;
+  isFuzzy: boolean;
 }
 
 export interface SearchOptions {
   limit: number;
   searchFrontmatter: boolean;
   fuzzySearch?: boolean;
+  fuzzyTolerance?: FuzzyTolerance;
   knownNormPropertyKeys?: Set<string>;
 }
 
@@ -91,6 +93,7 @@ export interface InFileSearchResult {
 export interface InFileSearchOptions {
   limit?: number;
   fuzzySearch?: boolean;
+  fuzzyTolerance?: FuzzyTolerance;
 }
 
 export interface InFileSearchOutput {
@@ -144,18 +147,19 @@ export function cleanTags(rawTags: string[]): string[] {
  * with the 0-based line offset where the body begins in the original file.
  */
 export function splitFrontmatter(markdown: string): { body: string; bodyLineOffset: number } {
-  if (!markdown.startsWith("---")) return { body: markdown, bodyLineOffset: 0 };
-  const afterOpening = markdown.slice(3);
+  const source = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown;
+  if (!source.startsWith("---")) return { body: source, bodyLineOffset: 0 };
+  const afterOpening = source.slice(3);
   if (!afterOpening.startsWith("\n") && !afterOpening.startsWith("\r\n")) {
-    return { body: markdown, bodyLineOffset: 0 };
+    return { body: source, bodyLineOffset: 0 };
   }
   const endMatch = /\r?\n---(?:\r?\n|$)/.exec(afterOpening);
-  if (!endMatch) return { body: markdown, bodyLineOffset: 0 };
+  if (!endMatch) return { body: source, bodyLineOffset: 0 };
   const cutIndex = 3 + endMatch.index + endMatch[0].length;
-  const headerPart = markdown.slice(0, cutIndex);
+  const headerPart = source.slice(0, cutIndex);
   const bodyLineOffset = headerPart.split(/\r?\n/).length - 1;
   return {
-    body: markdown.slice(cutIndex),
+    body: source.slice(cutIndex),
     bodyLineOffset,
   };
 }
@@ -681,6 +685,7 @@ export function searchDocuments(
         matchedTags: [],
         matchedProperties: [],
         matchLine: null,
+        isFuzzy: false,
       }));
     return { results: recent, total: docs.length, tokens, textTerms };
   }
@@ -690,12 +695,13 @@ export function searchDocuments(
     new Set(docs.flatMap((d) => d.properties.map((p) => p.normKey)));
 
   const matches: SearchResult[] = [];
-
-  const fuzzyEnabled = options.fuzzySearch ?? true;
+  const fuzzyTolerance: FuzzyTolerance =
+    options.fuzzyTolerance ?? (options.fuzzySearch === false ? "off" : "strict");
 
   for (const doc of docs) {
     let score = 0;
     let ok = true;
+    let isFuzzy = false;
     const matchedTags: string[] = [];
     const matchedProperties: MatchedProperty[] = [];
     const highlightTerms: string[] = [...textTerms];
@@ -843,9 +849,10 @@ export function searchDocuments(
       }
 
       // Fuzzy fallback only for unquoted single-word terms with no exact hit.
-      if (termScore === 0 && fuzzyEnabled && !posTok.quoted && !term.includes(" ")) {
-        const fuzzyHit = findBestFuzzyMatch(term, doc.fuzzyWords);
+      if (termScore === 0 && fuzzyTolerance !== "off" && !posTok.quoted && !term.includes(" ")) {
+        const fuzzyHit = findBestFuzzyMatch(term, doc.fuzzyWords, fuzzyTolerance);
         if (fuzzyHit) {
+          isFuzzy = true;
           const fw = fuzzyHit.word;
           const distPenalty = fuzzyHit.distance === 1 ? 0.65 : 0.45;
           if (doc.normBasename.includes(fw) || doc.normTitle.includes(fw)) {
@@ -911,6 +918,7 @@ export function searchDocuments(
       matchedTags,
       matchedProperties,
       matchLine,
+      isFuzzy,
     });
   }
 
@@ -934,7 +942,8 @@ export function searchLinesInFile(
   options: InFileSearchOptions = {}
 ): InFileSearchOutput {
   const limit = options.limit ?? 150;
-  const fuzzyEnabled = options.fuzzySearch ?? true;
+  const fuzzyTolerance: FuzzyTolerance =
+    options.fuzzyTolerance ?? (options.fuzzySearch === false ? "off" : "strict");
   const lines = content.split(/\r?\n/);
 
   const tokens = parseQuery(rawQuery);
@@ -1028,7 +1037,7 @@ export function searchLinesInFile(
       }
 
       allExact = false;
-      if (!fuzzyEnabled || tok.quoted || tok.normValue.includes(" ")) {
+      if (fuzzyTolerance === "off" || tok.quoted || tok.normValue.includes(" ")) {
         score = -1;
         break;
       }
@@ -1036,7 +1045,7 @@ export function searchLinesInFile(
       if (!fuzzyWordsForLine) {
         fuzzyWordsForLine = extractFuzzyWords(normLine);
       }
-      const fuzzyHit = findBestFuzzyMatch(tok.normValue, fuzzyWordsForLine);
+      const fuzzyHit = findBestFuzzyMatch(tok.normValue, fuzzyWordsForLine, fuzzyTolerance);
       if (!fuzzyHit) {
         score = -1;
         break;

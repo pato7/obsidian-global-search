@@ -101,8 +101,12 @@ export default class GlobalSearchPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const loaded = (await this.loadData()) as Partial<GlobalSearchSettings> | null;
+    const loaded = (await this.loadData()) as (Partial<GlobalSearchSettings> & { fuzzySearch?: boolean }) | null;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded ?? {});
+    // Migrate older boolean setting if present.
+    if (loaded && loaded.fuzzyTolerance === undefined && loaded.fuzzySearch === false) {
+      this.settings.fuzzyTolerance = "off";
+    }
   }
 
   async saveSettings(): Promise<void> {

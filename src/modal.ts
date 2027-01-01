@@ -467,7 +467,7 @@ export class GlobalSearchModal extends Modal {
     const output = searchDocuments(docs, rawQuery, {
       limit: this.plugin.settings.maxResults,
       searchFrontmatter: this.plugin.settings.searchFrontmatter,
-      fuzzySearch: this.plugin.settings.fuzzySearch,
+      fuzzyTolerance: this.plugin.settings.fuzzyTolerance,
       knownNormPropertyKeys: this.plugin.indexStore.getKnownPropertyKeys(),
     });
 
@@ -520,9 +520,16 @@ export class GlobalSearchModal extends Modal {
         item.createDiv({ cls: "ogs-result-filename", text: result.doc.basename });
       }
 
-      // Matched property & tag badges
-      if (result.matchedProperties.length > 0 || result.matchedTags.length > 0) {
+      // Matched property, tag & fuzzy badges
+      if (
+        result.isFuzzy ||
+        result.matchedProperties.length > 0 ||
+        result.matchedTags.length > 0
+      ) {
         const badges = item.createDiv({ cls: "ogs-result-badges" });
+        if (result.isFuzzy) {
+          badges.createSpan({ cls: "ogs-badge ogs-badge-fuzzy", text: "fuzzy" });
+        }
         for (const prop of result.matchedProperties) {
           const pill = badges.createSpan({ cls: "ogs-badge ogs-badge-prop" });
           pill.setText(`${prop.key}: ${prop.value}`);
