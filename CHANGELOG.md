@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep search and in-file modals at a fixed height anchored near the top of the viewport so the input row no longer jumps vertically as results or autocomplete suggestions change (similar to CFR Find).
 - Overlay the `#tag`/`@property` autocomplete dropdown directly beneath the input row so opening or closing suggestions does not shift the results list.
 - Added full-height mobile layout without top offset.
+- Eliminated keystroke freezes by deferring snippet/highlight generation until after sorting and slicing to visible results, extracting snippets from a local window around the match in `normBody`, computing `matchLine` lazily on open, bucketing fuzzy candidate words by length, and increasing search debounce to `75 ms` (keeping autocomplete instant).
 
 ## [0.1.0] - 2027-01-01
 

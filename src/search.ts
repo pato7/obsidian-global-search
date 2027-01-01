@@ -1,4 +1,4 @@
-import { FuzzyTolerance, extractFuzzyWords, findBestFuzzyMatch } from "./fuzzy";
+import { FuzzyTolerance, extractFuzzyWords, findBestFuzzyMatch, maxFuzzyDistance } from "./fuzzy";
 import { TextRange, buildNormalizedWithMap, findHighlightRanges, normalizeText } from "./normalize";
 import { PropertyToken, QueryToken, TagToken, TextToken, parseQuery } from "./query";
 
@@ -33,6 +33,7 @@ export interface IndexedDocument {
   normBody: string;
   normAllPropsText: string;
   fuzzyWords: string[];
+  fuzzyByLength: Map<number, string[]>;
 }
 
 export interface TagStat {
@@ -69,6 +70,7 @@ export interface SearchResult {
   matchedTags: string[];
   matchedProperties: MatchedProperty[];
   matchLine: number | null;
+  highlightTerms: string[];
   isFuzzy: boolean;
 }
 
@@ -272,6 +274,16 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
     ].join(" ")
   );
 
+  const fuzzyByLength = new Map<number, string[]>();
+  for (const w of fuzzyWords) {
+    let bucket = fuzzyByLength.get(w.length);
+    if (!bucket) {
+      bucket = [];
+      fuzzyByLength.set(w.length, bucket);
+    }
+    bucket.push(w);
+  }
+
   return {
     path: raw.path,
     basename: raw.basename,
@@ -294,6 +306,7 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
     normBody,
     normAllPropsText,
     fuzzyWords,
+    fuzzyByLength,
   };
 }
 
@@ -544,23 +557,74 @@ function countOccurrences(haystack: string, needle: string, maxCount = 10): numb
 /**
  * Build a readable single-line excerpt around the first match in `body`, preserving
  * original accents while returning accurate highlight ranges within the excerpt.
+ *
+ * When `precomputedNormBody` is supplied, finds the match offset on the precomputed
+ * normalized string first and only strips Markdown / maps offsets inside a small raw
+ * window around that match — avoiding full-document regex & NFD scans on large notes.
  */
 export function extractSnippet(
   body: string,
   normTerms: string[],
-  maxLength = 150
+  maxLength = 150,
+  precomputedNormBody?: string
 ): { snippet: string; ranges: TextRange[] } {
-  const compact = stripMarkdownForSnippet(body);
-  if (!compact) {
+  if (!body) {
     return { snippet: "", ranges: [] };
   }
 
   const validTerms = normTerms.filter((t) => t.length > 0);
   if (validTerms.length === 0) {
-    const snippet = compact.length > maxLength ? `${compact.slice(0, maxLength).trimEnd()}…` : compact;
+    const head = stripMarkdownForSnippet(body.slice(0, 420));
+    if (!head) return { snippet: "", ranges: [] };
+    const snippet = head.length > maxLength ? `${head.slice(0, maxLength).trimEnd()}…` : head;
     return { snippet, ranges: [] };
   }
 
+  // Fast path: locate first match in precomputed normalized body and strip only a local window.
+  if (precomputedNormBody && body.length > 600) {
+    let firstNormIdx = -1;
+    for (const term of validTerms) {
+      const idx = precomputedNormBody.indexOf(term);
+      if (idx !== -1 && (firstNormIdx === -1 || idx < firstNormIdx)) {
+        firstNormIdx = idx;
+      }
+    }
+
+    if (firstNormIdx === -1) {
+      const head = stripMarkdownForSnippet(body.slice(0, 420));
+      if (!head) return { snippet: "", ranges: [] };
+      const snippet = head.length > maxLength ? `${head.slice(0, maxLength).trimEnd()}…` : head;
+      return { snippet, ranges: [] };
+    }
+
+    // Approximate raw offset proportionally (NFC diff is tiny; wide window absorbs drift).
+    const ratio = body.length / Math.max(1, precomputedNormBody.length);
+    const approxOrig = Math.floor(firstNormIdx * ratio);
+    const winStart = Math.max(0, approxOrig - 240);
+    const winEnd = Math.min(body.length, approxOrig + 420);
+    const compactWindow = stripMarkdownForSnippet(body.slice(winStart, winEnd));
+    if (compactWindow) {
+      const result = formatSnippetWindow(compactWindow, validTerms, maxLength, winStart > 0);
+      if (result.ranges.length > 0) {
+        return result;
+      }
+    }
+    // Fall through to full scan only if rare NFD/markdown drift shifted match outside window.
+  }
+
+  const compact = stripMarkdownForSnippet(body);
+  if (!compact) {
+    return { snippet: "", ranges: [] };
+  }
+  return formatSnippetWindow(compact, validTerms, maxLength, false);
+}
+
+function formatSnippetWindow(
+  compact: string,
+  validTerms: string[],
+  maxLength: number,
+  windowHadPrefix: boolean
+): { snippet: string; ranges: TextRange[] } {
   const { normalized, starts } = buildNormalizedWithMap(compact);
   let firstMatchIdx = -1;
   for (const term of validTerms) {
@@ -571,7 +635,9 @@ export function extractSnippet(
   }
 
   if (firstMatchIdx === -1) {
-    const snippet = compact.length > maxLength ? `${compact.slice(0, maxLength).trimEnd()}…` : compact;
+    const prefix = windowHadPrefix ? "…" : "";
+    const snippet =
+      compact.length > maxLength ? `${prefix}${compact.slice(0, maxLength).trimEnd()}…` : `${prefix}${compact}`;
     return { snippet, ranges: [] };
   }
 
@@ -593,7 +659,7 @@ export function extractSnippet(
     }
   }
 
-  const prefix = sliceStart > 0 ? "…" : "";
+  const prefix = windowHadPrefix || sliceStart > 0 ? "…" : "";
   const suffix = sliceEnd < compact.length ? "…" : "";
   const snippet = `${prefix}${compact.slice(sliceStart, sliceEnd).trim()}${suffix}`;
   const ranges = findHighlightRanges(snippet, validTerms);
@@ -679,12 +745,13 @@ export function searchDocuments(
       .map((doc) => ({
         doc,
         score: 0,
-        snippet: extractSnippet(doc.body, [], 130).snippet,
+        snippet: extractSnippet(doc.body, [], 130, doc.normBody).snippet,
         snippetRanges: [],
         titleRanges: [],
         matchedTags: [],
         matchedProperties: [],
         matchLine: null,
+        highlightTerms: [],
         isFuzzy: false,
       }));
     return { results: recent, total: docs.length, tokens, textTerms };
@@ -694,7 +761,16 @@ export function searchDocuments(
     options.knownNormPropertyKeys ??
     new Set(docs.flatMap((d) => d.properties.map((p) => p.normKey)));
 
-  const matches: SearchResult[] = [];
+  interface ScoredCandidate {
+    doc: IndexedDocument;
+    score: number;
+    matchedTags: string[];
+    matchedProperties: MatchedProperty[];
+    highlightTerms: string[];
+    isFuzzy: boolean;
+  }
+
+  const candidates: ScoredCandidate[] = [];
   const fuzzyTolerance: FuzzyTolerance =
     options.fuzzyTolerance ?? (options.fuzzySearch === false ? "off" : "strict");
 
@@ -850,7 +926,20 @@ export function searchDocuments(
 
       // Fuzzy fallback only for unquoted single-word terms with no exact hit.
       if (termScore === 0 && fuzzyTolerance !== "off" && !posTok.quoted && !term.includes(" ")) {
-        const fuzzyHit = findBestFuzzyMatch(term, doc.fuzzyWords, fuzzyTolerance);
+        const maxDist = maxFuzzyDistance(term.length, fuzzyTolerance);
+        let fuzzyCandidates: string[] = [];
+        if (maxDist > 0) {
+          for (let len = term.length - maxDist; len <= term.length + maxDist; len++) {
+            const bucket = doc.fuzzyByLength.get(len);
+            if (bucket) {
+              for (let bi = 0; bi < bucket.length; bi++) fuzzyCandidates.push(bucket[bi]);
+            }
+          }
+        }
+        const fuzzyHit =
+          fuzzyCandidates.length > 0
+            ? findBestFuzzyMatch(term, fuzzyCandidates, fuzzyTolerance)
+            : null;
         if (fuzzyHit) {
           isFuzzy = true;
           const fw = fuzzyHit.word;
@@ -904,28 +993,46 @@ export function searchDocuments(
     const recencyBoost = Math.max(0, Math.min(5, doc.mtime / 1e13));
     score += recencyBoost;
 
-    const displayTitle = doc.title || doc.basename;
-    const titleRanges = findHighlightRanges(displayTitle, highlightTerms);
-    const { snippet, ranges: snippetRanges } = extractSnippet(doc.body, highlightTerms);
-    const matchLine = findFirstMatchLine(doc.body, doc.bodyLineOffset, highlightTerms);
-
-    matches.push({
+    candidates.push({
       doc,
       score,
-      snippet,
-      snippetRanges,
-      titleRanges,
       matchedTags,
       matchedProperties,
-      matchLine,
+      highlightTerms,
       isFuzzy,
     });
   }
 
-  matches.sort((a, b) => b.score - a.score || b.doc.mtime - a.doc.mtime);
+  // Sort and slice FIRST so snippets & highlight ranges are computed only for visible results.
+  candidates.sort((a, b) => b.score - a.score || b.doc.mtime - a.doc.mtime);
+  const topCandidates = candidates.slice(0, options.limit);
+
+  const results: SearchResult[] = topCandidates.map((c) => {
+    const displayTitle = c.doc.title || c.doc.basename;
+    const titleRanges = findHighlightRanges(displayTitle, c.highlightTerms);
+    const { snippet, ranges: snippetRanges } = extractSnippet(
+      c.doc.body,
+      c.highlightTerms,
+      150,
+      c.doc.normBody
+    );
+    return {
+      doc: c.doc,
+      score: c.score,
+      snippet,
+      snippetRanges,
+      titleRanges,
+      matchedTags: c.matchedTags,
+      matchedProperties: c.matchedProperties,
+      matchLine: null, // Computed lazily when opening the note
+      highlightTerms: c.highlightTerms,
+      isFuzzy: c.isFuzzy,
+    };
+  });
+
   return {
-    results: matches.slice(0, options.limit),
-    total: matches.length,
+    results,
+    total: candidates.length,
     tokens,
     textTerms,
   };

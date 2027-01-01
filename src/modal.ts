@@ -8,6 +8,7 @@ import {
 } from "./query";
 import {
   SearchResult,
+  findFirstMatchLine,
   searchDocuments,
   suggestPropertyKeys,
   suggestPropertyValues,
@@ -203,7 +204,7 @@ export class GlobalSearchModal extends Modal {
     this.searchDebounceTimer = window.setTimeout(() => {
       this.searchDebounceTimer = null;
       this.runSearch();
-    }, 35);
+    }, 75);
   }
 
   private refreshAll(): void {
@@ -575,7 +576,9 @@ export class GlobalSearchModal extends Modal {
     const abstract = this.app.vault.getAbstractFileByPath(result.doc.path);
     if (!(abstract instanceof TFile)) return;
     const leaf = this.app.workspace.getLeaf(newTab ? "tab" : false);
-    const matchLine = result.matchLine;
+    const matchLine =
+      result.matchLine ??
+      findFirstMatchLine(result.doc.body, result.doc.bodyLineOffset, result.highlightTerms);
 
     if (matchLine !== null) {
       await leaf.openFile(abstract, { eState: { line: matchLine } });
