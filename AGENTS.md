@@ -29,6 +29,7 @@ Všeobecné pravidlá pre git, PR, verzie a backlog sa riadia podľa spoločnéh
 - **Vyhľadávanie bez diakritiky:** Každé porovnanie textu, tagov, názvov properties aj hodnôt properties používa `normalizeText()` (`NFD` + odstránenie diakritiky + `toLowerCase()`). Zvýraznenie zhody v snippetoch však zachováva pôvodnú diakritiku.
 - **Tagy (`#`):** Substring zhoda kdekoľvek v tagu (`#topanky` / `#topánky` → `#oblecenie/topanky`). Pri bežnom texte bez `#`/`@` sa môžu zobraziť klikateľné návrhy zodpovedajúcich tagov (nastaviteľné).
 - **Properties (`@`):** Zoskupovanie kľúčov bez ohľadu na veľkosť písmen a diakritiku (`datum`/`dátum`, `mam`/`Mám`). Výber `@key:` prepne autocomplete priamo na hodnoty danej property s podporou substring vyhľadávania a úvodzoviek pre viacslovné hodnoty (`@farba:"Rock Blue"`).
+- **Len Markdown poznámky:** Indexovanie PDF, obrázkov (OCR) a Office dokumentov sa zámerne neimplementuje kvôli rýchlosti a pamäťovej náročnosti (rozhodnutie používateľa 1. 1. 2027).
 - **Inštalácia do lokálneho trezoru:** Po merge (alebo na lokálne otestovanie po `npm run build`) sa kopírujú `main.js`, `manifest.json` a `styles.css` do `/mnt/c/Users/pato/My Drive/Obsidian/.obsidian/plugins/obsidian-global-search/`. Súbor `community-plugins.json` agent neprepisuje, kým beží Obsidian.
 - **Interné verzionovanie:** Každý PR meniaci kód zvýši verziu v `manifest.json` aj `package.json` a pridá sekciu `## [X.Y.Z] - YYYY-MM-DD` do `CHANGELOG.md` (bez `[Unreleased]`). Žiadne git tagy ani GitHub Releases bez výslovnej požiadavky.
 
@@ -46,10 +47,12 @@ Všeobecné pravidlá pre git, PR, verzie a backlog sa riadia podľa spoločnéh
 | Súbor | Zodpovednosť |
 |---|---|
 | `src/normalize.ts` | Normalizácia diakritiky, mapovanie pozícií na pôvodný text pre zvýrazňovanie |
+| `src/fuzzy.ts` | Bounded Damerau-Levenshtein fuzzy vyhľadávanie pre toleranciu preklepov |
 | `src/query.ts` | Tokenizer a parser vyhľadávacieho dopytu, detekcia aktívneho `#`/`@` tokenu pod kurzorom |
-| `src/search.ts` | Matchovanie, skórovanie, snippet extrakcia, generovanie návrhov pre tagy a properties |
+| `src/search.ts` | Matchovanie, skórovanie, snippet extrakcia, in-file search, návrhy pre tagy a properties |
 | `src/index-store.ts` | Lenivý in-memory index Obsidian trezoru s inkrementálnou aktualizáciou |
 | `src/modal.ts` | `GlobalSearchModal` (input, autocomplete dropdown, tag chips, výsledky, klávesnica) |
+| `src/in-file-modal.ts` | `InFileSearchModal` (vyhľadávanie po riadkoch a outline v otvorenej poznámke) |
 | `src/settings.ts` | Nastavenia pluginu a `GlobalSearchSettingTab` |
 | `src/main.ts` | Vstupný bod pluginu, príkazy, ikona v ribbon |
 | `tests/search.test.ts` | Jednotkové testy jadra vyhľadávania (`node:test`) |

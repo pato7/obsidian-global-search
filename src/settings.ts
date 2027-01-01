@@ -8,6 +8,7 @@ export interface GlobalSearchSettings {
   showTagChipsForText: boolean;
   showRibbonIcon: boolean;
   searchFrontmatter: boolean;
+  fuzzySearch: boolean;
 }
 
 export const DEFAULT_SETTINGS: GlobalSearchSettings = {
@@ -17,6 +18,7 @@ export const DEFAULT_SETTINGS: GlobalSearchSettings = {
   showTagChipsForText: true,
   showRibbonIcon: true,
   searchFrontmatter: true,
+  fuzzySearch: true,
 };
 
 export class GlobalSearchSettingTab extends PluginSettingTab {
@@ -85,6 +87,20 @@ export class GlobalSearchSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.searchFrontmatter)
           .onChange(async (value) => {
             this.plugin.settings.searchFrontmatter = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Typo-tolerant fuzzy search")
+      .setDesc(
+        "Fall back to fuzzy word matching (1–2 edits) when a search word (4+ characters) has no exact match."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.fuzzySearch)
+          .onChange(async (value) => {
+            this.plugin.settings.fuzzySearch = value;
             await this.plugin.saveSettings();
           })
       );

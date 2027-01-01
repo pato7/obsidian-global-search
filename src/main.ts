@@ -1,4 +1,5 @@
-import { Plugin } from "obsidian";
+import { MarkdownView, Notice, Plugin } from "obsidian";
+import { InFileSearchModal } from "./in-file-modal";
 import { VaultIndexStore } from "./index-store";
 import { GlobalSearchModal } from "./modal";
 import {
@@ -23,6 +24,14 @@ export default class GlobalSearchPlugin extends Plugin {
       id: "open-global-search",
       name: "Open global search",
       callback: () => this.openSearchModal(),
+    });
+
+    this.addCommand({
+      id: "search-in-current-file",
+      name: "Search in current file",
+      callback: () => {
+        void this.openInFileSearchModal();
+      },
     });
 
     this.updateRibbonIcon();
@@ -63,6 +72,19 @@ export default class GlobalSearchPlugin extends Plugin {
 
   openSearchModal(): void {
     new GlobalSearchModal(this.app, this).open();
+  }
+
+  async openInFileSearchModal(): Promise<void> {
+    const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const file = activeView?.file ?? this.app.workspace.getActiveFile();
+    if (!file || file.extension !== "md") {
+      new Notice("Open a Markdown note to search inside it.");
+      return;
+    }
+    const content = activeView?.editor
+      ? activeView.editor.getValue()
+      : await this.app.vault.cachedRead(file);
+    new InFileSearchModal(this.app, this, file, content).open();
   }
 
   updateRibbonIcon(): void {

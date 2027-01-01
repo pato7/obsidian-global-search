@@ -1,3 +1,4 @@
+import { extractFuzzyWords, findBestFuzzyMatch } from "./fuzzy";
 import { TextRange, buildNormalizedWithMap, findHighlightRanges, normalizeText } from "./normalize";
 import { PropertyToken, QueryToken, TagToken, TextToken, parseQuery } from "./query";
 
@@ -31,6 +32,7 @@ export interface IndexedDocument {
   normTags: string[];
   normBody: string;
   normAllPropsText: string;
+  fuzzyWords: string[];
 }
 
 export interface TagStat {
@@ -72,7 +74,29 @@ export interface SearchResult {
 export interface SearchOptions {
   limit: number;
   searchFrontmatter: boolean;
+  fuzzySearch?: boolean;
   knownNormPropertyKeys?: Set<string>;
+}
+
+export interface InFileSearchResult {
+  line: number; // 0-based line number in file
+  text: string;
+  ranges: TextRange[];
+  score: number;
+  isHeading: boolean;
+  headingLevel: number;
+  isFuzzy: boolean;
+}
+
+export interface InFileSearchOptions {
+  limit?: number;
+  fuzzySearch?: boolean;
+}
+
+export interface InFileSearchOutput {
+  results: InFileSearchResult[];
+  total: number;
+  isOutline: boolean;
 }
 
 export interface SearchOutput {
@@ -219,6 +243,31 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
     }
   }
 
+  const normPath = normalizeText(raw.path);
+  const normBasename = normalizeText(raw.basename);
+  const normTitle = normalizeText(raw.title);
+  const normAliases = raw.aliases.map((a) => normalizeText(a));
+  const normHeadings1 = (raw.headings1 ?? []).map((h) => normalizeText(h));
+  const normHeadings2 = (raw.headings2 ?? []).map((h) => normalizeText(h));
+  const normHeadings3 = (raw.headings3 ?? []).map((h) => normalizeText(h));
+  const normTags = tags.map((t) => normalizeText(t));
+  const normBody = normalizeText(raw.body);
+  const normAllPropsText = normalizeText(propParts.join("\n"));
+
+  const fuzzyWords = extractFuzzyWords(
+    [
+      normBasename,
+      normTitle,
+      ...normAliases,
+      ...normHeadings1,
+      ...normHeadings2,
+      ...normHeadings3,
+      ...normTags,
+      normBody,
+      normAllPropsText,
+    ].join(" ")
+  );
+
   return {
     path: raw.path,
     basename: raw.basename,
@@ -230,16 +279,17 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
     body: raw.body,
     bodyLineOffset: raw.bodyLineOffset ?? 0,
     mtime: raw.mtime,
-    normPath: normalizeText(raw.path),
-    normBasename: normalizeText(raw.basename),
-    normTitle: normalizeText(raw.title),
-    normAliases: raw.aliases.map((a) => normalizeText(a)),
-    normHeadings1: (raw.headings1 ?? []).map((h) => normalizeText(h)),
-    normHeadings2: (raw.headings2 ?? []).map((h) => normalizeText(h)),
-    normHeadings3: (raw.headings3 ?? []).map((h) => normalizeText(h)),
-    normTags: tags.map((t) => normalizeText(t)),
-    normBody: normalizeText(raw.body),
-    normAllPropsText: normalizeText(propParts.join("\n")),
+    normPath,
+    normBasename,
+    normTitle,
+    normAliases,
+    normHeadings1,
+    normHeadings2,
+    normHeadings3,
+    normTags,
+    normBody,
+    normAllPropsText,
+    fuzzyWords,
   };
 }
 
@@ -641,11 +691,14 @@ export function searchDocuments(
 
   const matches: SearchResult[] = [];
 
+  const fuzzyEnabled = options.fuzzySearch ?? true;
+
   for (const doc of docs) {
     let score = 0;
     let ok = true;
     const matchedTags: string[] = [];
     const matchedProperties: MatchedProperty[] = [];
+    const highlightTerms: string[] = [...textTerms];
 
     // 1. Positive tag filters (diacritic-insensitive substring anywhere in tag)
     for (const tagTok of posTagTokens) {
@@ -734,7 +787,9 @@ export function searchDocuments(
     if (!ok) continue;
 
     // 4. Positive full-text filters (diacritic-insensitive across title, headings, aliases, tags, props, body)
-    for (const term of textTerms) {
+    //    with optional bounded fuzzy fallback for single-word typos.
+    for (const posTok of posTextTokens) {
+      const term = posTok.normValue;
       let termScore = 0;
 
       if (doc.normBasename === term || doc.normTitle === term) {
@@ -787,6 +842,49 @@ export function searchDocuments(
         termScore += 10 + Math.min(bodyHits, 10) * 3;
       }
 
+      // Fuzzy fallback only for unquoted single-word terms with no exact hit.
+      if (termScore === 0 && fuzzyEnabled && !posTok.quoted && !term.includes(" ")) {
+        const fuzzyHit = findBestFuzzyMatch(term, doc.fuzzyWords);
+        if (fuzzyHit) {
+          const fw = fuzzyHit.word;
+          const distPenalty = fuzzyHit.distance === 1 ? 0.65 : 0.45;
+          if (doc.normBasename.includes(fw) || doc.normTitle.includes(fw)) {
+            termScore += Math.round(50 * distPenalty);
+          } else if (doc.normAliases.some((a) => a.includes(fw))) {
+            termScore += Math.round(35 * distPenalty);
+          } else if (doc.normHeadings1.some((h) => h.includes(fw))) {
+            termScore += Math.round(28 * distPenalty);
+          } else if (doc.normHeadings2.some((h) => h.includes(fw))) {
+            termScore += Math.round(20 * distPenalty);
+          } else if (doc.normHeadings3.some((h) => h.includes(fw))) {
+            termScore += Math.round(14 * distPenalty);
+          } else if (doc.normTags.some((t) => t.includes(fw))) {
+            const idx = doc.normTags.findIndex((t) => t.includes(fw));
+            if (idx !== -1 && !matchedTags.includes(doc.tags[idx])) {
+              matchedTags.push(doc.tags[idx]);
+            }
+            termScore += Math.round(20 * distPenalty);
+          } else if (options.searchFrontmatter && doc.normAllPropsText.includes(fw)) {
+            for (const prop of doc.properties) {
+              if (matchedProperties.length >= 3) break;
+              const hitIdx = prop.normValues.findIndex((v) => v.includes(fw));
+              if (hitIdx !== -1) {
+                const val = prop.values[hitIdx];
+                if (!matchedProperties.some((mp) => mp.key === prop.key && mp.value === val)) {
+                  matchedProperties.push({ key: prop.key, value: val });
+                }
+              }
+            }
+            termScore += Math.round(16 * distPenalty);
+          } else {
+            termScore += Math.round(12 * distPenalty);
+          }
+          if (!highlightTerms.includes(fw)) {
+            highlightTerms.push(fw);
+          }
+        }
+      }
+
       if (termScore === 0) {
         ok = false;
         break;
@@ -800,9 +898,9 @@ export function searchDocuments(
     score += recencyBoost;
 
     const displayTitle = doc.title || doc.basename;
-    const titleRanges = findHighlightRanges(displayTitle, textTerms);
-    const { snippet, ranges: snippetRanges } = extractSnippet(doc.body, textTerms);
-    const matchLine = findFirstMatchLine(doc.body, doc.bodyLineOffset, textTerms);
+    const titleRanges = findHighlightRanges(displayTitle, highlightTerms);
+    const { snippet, ranges: snippetRanges } = extractSnippet(doc.body, highlightTerms);
+    const matchLine = findFirstMatchLine(doc.body, doc.bodyLineOffset, highlightTerms);
 
     matches.push({
       doc,
@@ -822,5 +920,159 @@ export function searchDocuments(
     total: matches.length,
     tokens,
     textTerms,
+  };
+}
+
+/**
+ * Search inside a single note line by line (diacritic-insensitive, supports
+ * quoted phrases, `-exclude`, and optional fuzzy fallback).
+ * When the query is empty, returns the note's headings as a quick outline.
+ */
+export function searchLinesInFile(
+  content: string,
+  rawQuery: string,
+  options: InFileSearchOptions = {}
+): InFileSearchOutput {
+  const limit = options.limit ?? 150;
+  const fuzzyEnabled = options.fuzzySearch ?? true;
+  const lines = content.split(/\r?\n/);
+
+  const tokens = parseQuery(rawQuery);
+  const textTokens = tokens.filter(
+    (t): t is TextToken => t.type === "text" && t.normValue.length > 0
+  );
+  const posTokens = textTokens.filter((t) => !t.negated);
+  const negTokens = textTokens.filter((t) => t.negated);
+
+  if (posTokens.length === 0 && negTokens.length === 0) {
+    const headings: InFileSearchResult[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^(#{1,6})\s+(.+)$/.exec(lines[i]);
+      if (m) {
+        headings.push({
+          line: i,
+          text: m[2].trim(),
+          ranges: [],
+          score: 100 - m[1].length,
+          isHeading: true,
+          headingLevel: m[1].length,
+          isFuzzy: false,
+        });
+      }
+    }
+    if (headings.length > 0) {
+      return {
+        results: headings.slice(0, limit),
+        total: headings.length,
+        isOutline: true,
+      };
+    }
+
+    const preview: InFileSearchResult[] = [];
+    for (let i = 0; i < lines.length && preview.length < limit; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) continue;
+      preview.push({
+        line: i,
+        text: trimmed,
+        ranges: [],
+        score: 0,
+        isHeading: false,
+        headingLevel: 0,
+        isFuzzy: false,
+      });
+    }
+    return { results: preview, total: preview.length, isOutline: true };
+  }
+
+  const exactResults: InFileSearchResult[] = [];
+  const fuzzyResults: InFileSearchResult[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (!rawLine.trim()) continue;
+    const normLine = normalizeText(rawLine);
+
+    if (negTokens.some((t) => normLine.includes(t.normValue))) {
+      continue;
+    }
+
+    const headingMatch = /^(#{1,6})\s+/.exec(rawLine);
+    const headingLevel = headingMatch ? headingMatch[1].length : 0;
+    const isHeading = headingLevel > 0;
+
+    if (posTokens.length === 0) {
+      exactResults.push({
+        line: i,
+        text: rawLine.trim(),
+        ranges: [],
+        score: isHeading ? 10 : 1,
+        isHeading,
+        headingLevel,
+        isFuzzy: false,
+      });
+      continue;
+    }
+
+    let allExact = true;
+    const matchedTerms: string[] = [];
+    let isFuzzyLine = false;
+    let fuzzyWordsForLine: string[] | null = null;
+    let score = 0;
+
+    for (const tok of posTokens) {
+      if (normLine.includes(tok.normValue)) {
+        matchedTerms.push(tok.normValue);
+        score += 40 + (isHeading ? Math.max(5, 25 - headingLevel * 4) : 0);
+        continue;
+      }
+
+      allExact = false;
+      if (!fuzzyEnabled || tok.quoted || tok.normValue.includes(" ")) {
+        score = -1;
+        break;
+      }
+
+      if (!fuzzyWordsForLine) {
+        fuzzyWordsForLine = extractFuzzyWords(normLine);
+      }
+      const fuzzyHit = findBestFuzzyMatch(tok.normValue, fuzzyWordsForLine);
+      if (!fuzzyHit) {
+        score = -1;
+        break;
+      }
+      isFuzzyLine = true;
+      matchedTerms.push(fuzzyHit.word);
+      score += fuzzyHit.distance === 1 ? 20 : 12;
+      if (isHeading) score += 6;
+    }
+
+    if (score < 0) continue;
+
+    const trimmed = rawLine.trim();
+    const result: InFileSearchResult = {
+      line: i,
+      text: trimmed,
+      ranges: findHighlightRanges(trimmed, matchedTerms),
+      score,
+      isHeading,
+      headingLevel,
+      isFuzzy: isFuzzyLine,
+    };
+
+    if (allExact) {
+      exactResults.push(result);
+    } else {
+      fuzzyResults.push(result);
+    }
+  }
+
+  // Keep exact matches in document order, followed by fuzzy matches ordered by score.
+  fuzzyResults.sort((a, b) => b.score - a.score || a.line - b.line);
+  const combined = [...exactResults, ...fuzzyResults];
+  return {
+    results: combined.slice(0, limit),
+    total: combined.length,
+    isOutline: false,
   };
 }

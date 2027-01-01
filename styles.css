@@ -351,3 +351,47 @@ body:not(.is-mobile) .ogs-modal.modal .modal-close-button {
 .is-mobile .ogs-footer {
   display: none;
 }
+
+/* In-file search rows */
+.ogs-infile-results {
+  max-height: 60vh;
+}
+
+.ogs-infile-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 11px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  font-size: var(--font-ui-small);
+}
+
+.ogs-infile-item.is-selected {
+  background: var(--background-modifier-hover);
+}
+
+.ogs-line-number {
+  min-width: 3em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.ogs-line-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ogs-badge-fuzzy {
+  background: var(--background-secondary);
+  color: var(--text-faint);
+  border: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+}

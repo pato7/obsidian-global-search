@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Exclusion operator (`-word`, `-"phrase"`, `-#tag`, `-@property`, `-@property:value`) with autocomplete preserving the `-` prefix.
 - Clean Markdown snippet formatting (strips heading markers, formatting markers, image embeds, and simplifies wikilinks/links before highlighting).
 - Separate relevance weighting for `H1`, `H2`, and `H3` headings.
+- Optional typo-tolerant fuzzy search fallback (bounded Damerau-Levenshtein for single unquoted words of 4+ chars, toggleable in settings).
+- **Search in current file** command (`InFileSearchModal`) with diacritic-insensitive line matching, `-exclude`, fuzzy fallback, heading outline on empty query, and direct line jump/selection.
 - Jump directly to the first matching line when opening a note (including new tab via `Ctrl+Enter`).
 - Keyboard shortcut footer in the search modal (hidden on mobile).
 - Accurate match highlighting preserving original accented characters in titles and snippets.

@@ -25,7 +25,7 @@ interface AutocompleteItem {
   reopenAfterInsert?: boolean;
 }
 
-function appendHighlightedText(
+export function appendHighlightedText(
   container: HTMLElement,
   text: string,
   ranges: TextRange[]
@@ -467,6 +467,7 @@ export class GlobalSearchModal extends Modal {
     const output = searchDocuments(docs, rawQuery, {
       limit: this.plugin.settings.maxResults,
       searchFrontmatter: this.plugin.settings.searchFrontmatter,
+      fuzzySearch: this.plugin.settings.fuzzySearch,
       knownNormPropertyKeys: this.plugin.indexStore.getKnownPropertyKeys(),
     });
 

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import {
+  boundedDamerauLevenshtein,
+  findBestFuzzyMatch,
+  maxFuzzyDistance,
+} from "../src/fuzzy";
 import { findHighlightRanges, normalizeText } from "../src/normalize";
 import {
   applyTokenReplacement,
@@ -14,6 +19,7 @@ import {
   extractSnippet,
   findFirstMatchLine,
   searchDocuments,
+  searchLinesInFile,
   splitFrontmatter,
   stripFrontmatter,
   stripMarkdownForSnippet,
@@ -361,5 +367,123 @@ test("searchDocuments boosts matches in H1 over H2 over H3 over plain body", () 
   assert.deepEqual(
     res.results.map((r) => r.doc.basename),
     ["InH1", "InH2", "InH3", "BodyOnly"]
+  );
+});
+
+test("boundedDamerauLevenshtein and findBestFuzzyMatch handle typos and transpositions", () => {
+  assert.equal(maxFuzzyDistance(3), 0);
+  assert.equal(maxFuzzyDistance(5), 1);
+  assert.equal(maxFuzzyDistance(8), 2);
+
+  assert.equal(boundedDamerauLevenshtein("salomn", "salomon", 1), 1); // deletion
+  assert.equal(boundedDamerauLevenshtein("saloomn", "salomon", 2), 1); // transposition
+  assert.equal(boundedDamerauLevenshtein("barcelna", "barcelona", 2), 1); // missing char
+  assert.equal(boundedDamerauLevenshtein("abcdef", "zzzzzz", 2), 3); // early exit > maxDist
+
+  const match = findBestFuzzyMatch("saloomn", ["bunda", "salomon", "barcelona"]);
+  assert.deepEqual(match, { word: "salomon", distance: 1 });
+  assert.equal(findBestFuzzyMatch("cat", ["car", "cap", "can"]), null); // < 4 chars ignored
+});
+
+test("searchDocuments falls back to fuzzy matching and ranks exact above fuzzy", () => {
+  // Typo matches Salomon XT-6 when fuzzySearch is enabled
+  const typoRes = searchDocuments(SAMPLE_DOCS, "saloomn", {
+    limit: 10,
+    searchFrontmatter: true,
+    fuzzySearch: true,
+  });
+  assert.equal(typoRes.total, 1);
+  assert.equal(typoRes.results[0].doc.basename, "Salomon XT-6");
+  assert.ok(typoRes.results[0].titleRanges.length > 0);
+
+  // Disabled fuzzySearch returns no hits for typo
+  const noFuzzy = searchDocuments(SAMPLE_DOCS, "saloomn", {
+    limit: 10,
+    searchFrontmatter: true,
+    fuzzySearch: false,
+  });
+  assert.equal(noFuzzy.total, 0);
+
+  // Exact match always ranks above fuzzy match
+  const exactDoc = createIndexedDocument({
+    path: "Test/Salomon.md",
+    basename: "Salomon",
+    folder: "Test",
+    title: "Salomon",
+    aliases: [],
+    tags: [],
+    properties: [],
+    body: "Exact match.",
+    mtime: 1,
+  });
+  const fuzzyDoc = createIndexedDocument({
+    path: "Test/Salamon.md",
+    basename: "Salamon",
+    folder: "Test",
+    title: "Salamon",
+    aliases: [],
+    tags: [],
+    properties: [],
+    body: "One edit away.",
+    mtime: 9999999,
+  });
+  const ranked = searchDocuments([fuzzyDoc, exactDoc], "salomon", {
+    limit: 10,
+    searchFrontmatter: true,
+    fuzzySearch: true,
+  });
+  assert.deepEqual(
+    ranked.results.map((r) => r.doc.basename),
+    ["Salomon", "Salamon"]
+  );
+
+  // Quoted phrases never use fuzzy matching
+  const quotedTypo = searchDocuments(SAMPLE_DOCS, '"saloomn"', {
+    limit: 10,
+    searchFrontmatter: true,
+    fuzzySearch: true,
+  });
+  assert.equal(quotedTypo.total, 0);
+});
+
+test("searchLinesInFile supports outline, diacritics, exclusions, and fuzzy fallback", () => {
+  const md = [
+    "---",
+    "title: Zajo test",
+    "---",
+    "# Úvod",
+    "Toto je dlhý text o bundách a topánkach.",
+    "## Vlastnosti",
+    "Pohodlný merino rolák do chladného počasia.",
+    "Merino ponožky bez zápachu.",
+  ].join("\n");
+
+  // Empty query returns headings outline
+  const outline = searchLinesInFile(md, "", { fuzzySearch: true });
+  assert.equal(outline.isOutline, true);
+  assert.deepEqual(
+    outline.results.map((r) => r.text),
+    ["Úvod", "Vlastnosti"]
+  );
+
+  // Diacritic-insensitive exact match + exclusion
+  const hits = searchLinesInFile(md, "merino -ponozky", { fuzzySearch: true });
+  assert.equal(hits.isOutline, false);
+  assert.equal(hits.total, 1);
+  assert.equal(hits.results[0].line, 6);
+  assert.equal(hits.results[0].isFuzzy, false);
+  assert.deepEqual(
+    hits.results[0].ranges.map((r) => hits.results[0].text.slice(r.start, r.end)),
+    ["merino"]
+  );
+
+  // Fuzzy fallback on line typo ("topankch" -> "topánkach")
+  const fuzzy = searchLinesInFile(md, "topankch", { fuzzySearch: true });
+  assert.equal(fuzzy.total, 1);
+  assert.equal(fuzzy.results[0].line, 4);
+  assert.equal(fuzzy.results[0].isFuzzy, true);
+  assert.deepEqual(
+    fuzzy.results[0].ranges.map((r) => fuzzy.results[0].text.slice(r.start, r.end)),
+    ["topánkach"]
   );
 });
