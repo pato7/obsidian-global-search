@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2027-01-01
+
+### Fixed
+- Keep search and in-file modals at a fixed height anchored near the top of the viewport so the input row no longer jumps vertically as results or autocomplete suggestions change (similar to CFR Find).
+- Overlay the `#tag`/`@property` autocomplete dropdown directly beneath the input row so opening or closing suggestions does not shift the results list.
+- Added full-height mobile layout without top offset.
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

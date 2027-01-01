@@ -1,6 +1,6 @@
 {
   "name": "obsidian-global-search",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fast, diacritic-insensitive full-text search for Obsidian with live #tag and @property autocomplete.",
   "main": "main.js",
   "scripts": {

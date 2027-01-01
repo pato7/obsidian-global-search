@@ -81,8 +81,11 @@ export class GlobalSearchModal extends Modal {
     contentEl.empty();
     contentEl.addClass("ogs-container");
 
+    // Anchor wraps input row and floating autocomplete dropdown so opening suggestions never shifts layout.
+    const inputAnchor = contentEl.createDiv({ cls: "ogs-input-anchor" });
+
     // Search header
-    const inputRow = contentEl.createDiv({ cls: "ogs-input-row" });
+    const inputRow = inputAnchor.createDiv({ cls: "ogs-input-row" });
     const iconEl = inputRow.createDiv({ cls: "ogs-search-icon" });
     setIcon(iconEl, "search");
 
@@ -109,8 +112,8 @@ export class GlobalSearchModal extends Modal {
       this.refreshAll();
     });
 
-    // Autocomplete dropdown directly beneath input
-    this.autocompleteEl = contentEl.createDiv({ cls: "ogs-autocomplete ogs-hidden" });
+    // Autocomplete dropdown overlaid directly beneath input row
+    this.autocompleteEl = inputAnchor.createDiv({ cls: "ogs-autocomplete ogs-hidden" });
 
     // Optional matching tag quick-filter chips for plain text queries
     this.tagChipsEl = contentEl.createDiv({ cls: "ogs-tag-chips ogs-hidden" });
