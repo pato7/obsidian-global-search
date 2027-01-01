@@ -28,8 +28,9 @@
   flex-direction: column;
 }
 
-/* Esc closes on desktop; avoid overlapping the inline clear button. */
-body:not(.is-mobile) .ogs-modal.modal .modal-close-button {
+/* Esc closes on desktop; avoid overlapping the inline clear button (covers both legacy .modal-close-button and newer .modal-header-button). */
+body:not(.is-mobile) .ogs-modal.modal .modal-close-button,
+body:not(.is-mobile) .ogs-modal.modal .modal-header-button {
   display: none;
 }
 

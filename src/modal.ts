@@ -68,6 +68,8 @@ export class GlobalSearchModal extends Modal {
 
   private results: SearchResult[] = [];
   private resultIndex = 0;
+  private lastPointerX = -1;
+  private lastPointerY = -1;
   private searchDebounceTimer: number | null = null;
   private unsubscribeProgress: (() => void) | null = null;
 
@@ -351,9 +353,14 @@ export class GlobalSearchModal extends Modal {
 
       row.createSpan({ cls: "ogs-ac-count", text: String(item.count) });
 
-      row.addEventListener("mouseenter", () => {
-        this.autocompleteIndex = idx;
-        this.updateAutocompleteSelection();
+      row.addEventListener("mousemove", (evt) => {
+        if (evt.clientX === this.lastPointerX && evt.clientY === this.lastPointerY) return;
+        this.lastPointerX = evt.clientX;
+        this.lastPointerY = evt.clientY;
+        if (this.autocompleteIndex !== idx) {
+          this.autocompleteIndex = idx;
+          this.updateAutocompleteSelection();
+        }
       });
       row.addEventListener("mousedown", (evt) => {
         // Prevent input blur before selection applies.
@@ -549,9 +556,14 @@ export class GlobalSearchModal extends Modal {
         appendHighlightedText(snippetEl, result.snippet, result.snippetRanges);
       }
 
-      item.addEventListener("mouseenter", () => {
-        this.resultIndex = idx;
-        this.updateResultSelection();
+      item.addEventListener("mousemove", (evt) => {
+        if (evt.clientX === this.lastPointerX && evt.clientY === this.lastPointerY) return;
+        this.lastPointerX = evt.clientX;
+        this.lastPointerY = evt.clientY;
+        if (this.resultIndex !== idx) {
+          this.resultIndex = idx;
+          this.updateResultSelection();
+        }
       });
       item.addEventListener("click", (evt) => {
         const newTab = evt.ctrlKey || evt.metaKey;
