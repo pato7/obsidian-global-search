@@ -97,7 +97,7 @@ export class GlobalSearchModal extends Modal {
     });
 
     this.clearBtnEl = inputRow.createEl("button", {
-      cls: "ogs-clear-btn ogs-hidden",
+      cls: "ogs-clear-btn clickable-icon ogs-hidden",
       attr: { type: "button", "aria-label": "Clear search" },
     });
     setIcon(this.clearBtnEl, "x");

@@ -1,15 +1,21 @@
-.ogs-modal {
+.ogs-modal.modal {
   width: min(760px, 92vw);
   max-width: 92vw;
   padding: 0;
+  overflow: hidden;
 }
 
-.ogs-modal .modal-content {
+.ogs-modal.modal .modal-header {
+  display: none;
+}
+
+.ogs-modal.modal .modal-content {
   padding: 0;
   margin: 0;
 }
 
-.ogs-modal .modal-close-button {
+/* Esc closes on desktop; avoid overlapping the inline clear button. */
+body:not(.is-mobile) .ogs-modal.modal .modal-close-button {
   display: none;
 }
 
@@ -39,9 +45,18 @@
   flex-shrink: 0;
 }
 
-.ogs-input {
+.ogs-modal input.ogs-input[type="text"],
+.ogs-modal input.ogs-input[type="text"]:hover,
+.ogs-modal input.ogs-input[type="text"]:focus,
+.ogs-modal input.ogs-input[type="text"]:focus-visible,
+.ogs-modal input.ogs-input[type="text"]:active {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
   font-size: var(--font-ui-medium);
@@ -50,15 +65,14 @@
   outline: none;
 }
 
-.ogs-input:focus {
-  box-shadow: none;
-  border: none;
-}
-
-.ogs-clear-btn {
+.ogs-modal button.ogs-clear-btn,
+.ogs-modal button.ogs-clear-btn:focus,
+.ogs-modal button.ogs-clear-btn:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 28px;
+  height: 28px;
   padding: 4px;
   border: none;
   background: transparent;
@@ -66,11 +80,16 @@
   cursor: pointer;
   border-radius: var(--radius-s);
   box-shadow: none;
+  flex-shrink: 0;
 }
 
-.ogs-clear-btn:hover {
+.ogs-modal button.ogs-clear-btn:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
+}
+
+.is-mobile .ogs-input-row {
+  padding-right: 48px;
 }
 
 .ogs-autocomplete {
@@ -160,22 +179,26 @@
   margin-right: 2px;
 }
 
-.ogs-tag-chip {
+.ogs-modal button.ogs-tag-chip,
+.ogs-modal button.ogs-tag-chip:focus,
+.ogs-modal button.ogs-tag-chip:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
   height: auto;
+  min-height: 0;
   border-radius: var(--tag-radius, 999px);
   border: 1px solid var(--background-modifier-border);
   background: var(--tag-background, var(--background-secondary));
   color: var(--tag-color, var(--text-accent));
   font-size: var(--font-ui-smaller);
+  font-weight: 500;
   cursor: pointer;
   box-shadow: none;
 }
 
-.ogs-tag-chip:hover {
+.ogs-modal button.ogs-tag-chip:hover {
   background: var(--tag-background-hover, var(--background-modifier-hover));
 }
 
