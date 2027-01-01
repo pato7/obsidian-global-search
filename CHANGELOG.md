@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2027-01-01
+
+### Fixed
+- Keep search and in-file modals at a fixed height anchored near the top of the viewport so the input row no longer jumps vertically as results or autocomplete suggestions change (similar to CFR Find).
+- Overlay the `#tag`/`@property` autocomplete dropdown directly beneath the input row so opening or closing suggestions does not shift the results list.
+- Added full-height mobile layout without top offset.
+- Eliminated keystroke freezes by deferring snippet/highlight generation until after sorting and slicing to visible results, extracting snippets from a local window around the match in `normBody`, computing `matchLine` lazily on open, bucketing fuzzy candidate words by length, and increasing search debounce to `75 ms` (keeping autocomplete instant).
+- Prevented selection from jumping away from the first item when typing underneath a stationary mouse cursor (uses coordinate-checked `mousemove` instead of `mouseenter` in both autocomplete and result lists).
+- Also hide Obsidian's newer `.modal-header-button` close button on desktop alongside `.modal-close-button` so the top-right `×` no longer overlaps the inline clear button.
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

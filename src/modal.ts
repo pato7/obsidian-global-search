@@ -8,6 +8,7 @@ import {
 } from "./query";
 import {
   SearchResult,
+  findFirstMatchLine,
   searchDocuments,
   suggestPropertyKeys,
   suggestPropertyValues,
@@ -67,6 +68,8 @@ export class GlobalSearchModal extends Modal {
 
   private results: SearchResult[] = [];
   private resultIndex = 0;
+  private lastPointerX = -1;
+  private lastPointerY = -1;
   private searchDebounceTimer: number | null = null;
   private unsubscribeProgress: (() => void) | null = null;
 
@@ -81,8 +84,11 @@ export class GlobalSearchModal extends Modal {
     contentEl.empty();
     contentEl.addClass("ogs-container");
 
+    // Anchor wraps input row and floating autocomplete dropdown so opening suggestions never shifts layout.
+    const inputAnchor = contentEl.createDiv({ cls: "ogs-input-anchor" });
+
     // Search header
-    const inputRow = contentEl.createDiv({ cls: "ogs-input-row" });
+    const inputRow = inputAnchor.createDiv({ cls: "ogs-input-row" });
     const iconEl = inputRow.createDiv({ cls: "ogs-search-icon" });
     setIcon(iconEl, "search");
 
@@ -109,8 +115,8 @@ export class GlobalSearchModal extends Modal {
       this.refreshAll();
     });
 
-    // Autocomplete dropdown directly beneath input
-    this.autocompleteEl = contentEl.createDiv({ cls: "ogs-autocomplete ogs-hidden" });
+    // Autocomplete dropdown overlaid directly beneath input row
+    this.autocompleteEl = inputAnchor.createDiv({ cls: "ogs-autocomplete ogs-hidden" });
 
     // Optional matching tag quick-filter chips for plain text queries
     this.tagChipsEl = contentEl.createDiv({ cls: "ogs-tag-chips ogs-hidden" });
@@ -200,7 +206,7 @@ export class GlobalSearchModal extends Modal {
     this.searchDebounceTimer = window.setTimeout(() => {
       this.searchDebounceTimer = null;
       this.runSearch();
-    }, 35);
+    }, 75);
   }
 
   private refreshAll(): void {
@@ -347,9 +353,14 @@ export class GlobalSearchModal extends Modal {
 
       row.createSpan({ cls: "ogs-ac-count", text: String(item.count) });
 
-      row.addEventListener("mouseenter", () => {
-        this.autocompleteIndex = idx;
-        this.updateAutocompleteSelection();
+      row.addEventListener("mousemove", (evt) => {
+        if (evt.clientX === this.lastPointerX && evt.clientY === this.lastPointerY) return;
+        this.lastPointerX = evt.clientX;
+        this.lastPointerY = evt.clientY;
+        if (this.autocompleteIndex !== idx) {
+          this.autocompleteIndex = idx;
+          this.updateAutocompleteSelection();
+        }
       });
       row.addEventListener("mousedown", (evt) => {
         // Prevent input blur before selection applies.
@@ -545,9 +556,14 @@ export class GlobalSearchModal extends Modal {
         appendHighlightedText(snippetEl, result.snippet, result.snippetRanges);
       }
 
-      item.addEventListener("mouseenter", () => {
-        this.resultIndex = idx;
-        this.updateResultSelection();
+      item.addEventListener("mousemove", (evt) => {
+        if (evt.clientX === this.lastPointerX && evt.clientY === this.lastPointerY) return;
+        this.lastPointerX = evt.clientX;
+        this.lastPointerY = evt.clientY;
+        if (this.resultIndex !== idx) {
+          this.resultIndex = idx;
+          this.updateResultSelection();
+        }
       });
       item.addEventListener("click", (evt) => {
         const newTab = evt.ctrlKey || evt.metaKey;
@@ -572,7 +588,9 @@ export class GlobalSearchModal extends Modal {
     const abstract = this.app.vault.getAbstractFileByPath(result.doc.path);
     if (!(abstract instanceof TFile)) return;
     const leaf = this.app.workspace.getLeaf(newTab ? "tab" : false);
-    const matchLine = result.matchLine;
+    const matchLine =
+      result.matchLine ??
+      findFirstMatchLine(result.doc.body, result.doc.bodyLineOffset, result.highlightTerms);
 
     if (matchLine !== null) {
       await leaf.openFile(abstract, { eState: { line: matchLine } });

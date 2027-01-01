@@ -15,6 +15,8 @@ export class InFileSearchModal extends Modal {
 
   private results: InFileSearchResult[] = [];
   private selectedIndex = 0;
+  private lastPointerX = -1;
+  private lastPointerY = -1;
 
   constructor(app: App, plugin: GlobalSearchPlugin, file: TFile, content: string) {
     super(app);
@@ -141,9 +143,14 @@ export class InFileSearchModal extends Modal {
         row.createSpan({ cls: "ogs-badge ogs-badge-fuzzy", text: "fuzzy" });
       }
 
-      row.addEventListener("mouseenter", () => {
-        this.selectedIndex = idx;
-        this.updateSelection();
+      row.addEventListener("mousemove", (evt) => {
+        if (evt.clientX === this.lastPointerX && evt.clientY === this.lastPointerY) return;
+        this.lastPointerX = evt.clientX;
+        this.lastPointerY = evt.clientY;
+        if (this.selectedIndex !== idx) {
+          this.selectedIndex = idx;
+          this.updateSelection();
+        }
       });
       row.addEventListener("click", () => {
         void this.jumpToResult(idx);
