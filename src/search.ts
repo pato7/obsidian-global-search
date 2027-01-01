@@ -1,0 +1,686 @@
+import { TextRange, buildNormalizedWithMap, findHighlightRanges, normalizeText } from "./normalize";
+import { PropertyToken, QueryToken, TagToken, TextToken, parseQuery } from "./query";
+
+export interface IndexedProperty {
+  key: string;
+  normKey: string;
+  values: string[];
+  normValues: string[];
+}
+
+export interface IndexedDocument {
+  path: string;
+  basename: string;
+  folder: string;
+  title: string;
+  aliases: string[];
+  tags: string[]; // stored without leading '#'
+  properties: IndexedProperty[];
+  body: string;
+  mtime: number;
+
+  // Precomputed normalized fields
+  normPath: string;
+  normBasename: string;
+  normTitle: string;
+  normAliases: string[];
+  normTags: string[];
+  normBody: string;
+  normAllPropsText: string;
+}
+
+export interface TagStat {
+  tag: string; // canonical display spelling (without '#')
+  normTag: string;
+  count: number;
+}
+
+export interface PropertyValueStat {
+  value: string;
+  normValue: string;
+  count: number;
+}
+
+export interface PropertyKeyStat {
+  key: string; // canonical display spelling (most frequent variant)
+  normKey: string;
+  variants: string[]; // other casing/diacritic spellings seen in the vault
+  count: number; // number of notes containing this property
+  values: PropertyValueStat[];
+}
+
+export interface MatchedProperty {
+  key: string;
+  value: string;
+}
+
+export interface SearchResult {
+  doc: IndexedDocument;
+  score: number;
+  snippet: string;
+  snippetRanges: TextRange[];
+  titleRanges: TextRange[];
+  matchedTags: string[];
+  matchedProperties: MatchedProperty[];
+}
+
+export interface SearchOptions {
+  limit: number;
+  searchFrontmatter: boolean;
+  knownNormPropertyKeys?: Set<string>;
+}
+
+export interface SearchOutput {
+  results: SearchResult[];
+  total: number;
+  tokens: QueryToken[];
+  textTerms: string[];
+}
+
+export interface RawDocumentInput {
+  path: string;
+  basename: string;
+  folder: string;
+  title: string;
+  aliases: string[];
+  tags: string[];
+  properties: Array<{ key: string; values: string[] }>;
+  body: string;
+  mtime: number;
+}
+
+/**
+ * Strip leading '#' and deduplicate tags case-/diacritic-insensitively.
+ */
+export function cleanTags(rawTags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawTags) {
+    const cleaned = raw.trim().replace(/^#+/, "");
+    if (!cleaned) continue;
+    const norm = normalizeText(cleaned);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+/**
+ * Remove YAML frontmatter block from raw markdown content so body snippets
+ * only show actual note prose.
+ */
+export function stripFrontmatter(markdown: string): string {
+  if (!markdown.startsWith("---")) return markdown;
+  const afterOpening = markdown.slice(3);
+  if (!afterOpening.startsWith("\n") && !afterOpening.startsWith("\r\n")) {
+    return markdown;
+  }
+  const endMatch = /\r?\n---(?:\r?\n|$)/.exec(afterOpening);
+  if (!endMatch) return markdown;
+  return afterOpening.slice(endMatch.index + endMatch[0].length);
+}
+
+/**
+ * Build an IndexedDocument with precomputed normalized search fields.
+ */
+export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
+  const tags = cleanTags(raw.tags);
+  const properties: IndexedProperty[] = raw.properties
+    .filter((p) => p.key.trim().length > 0 && p.key !== "position")
+    .map((p) => {
+      const values = p.values.map((v) => v.trim()).filter((v) => v.length > 0);
+      return {
+        key: p.key,
+        normKey: normalizeText(p.key),
+        values,
+        normValues: values.map((v) => normalizeText(v)),
+      };
+    });
+
+  const propParts: string[] = [];
+  for (const prop of properties) {
+    if (prop.values.length > 0) {
+      propParts.push(`${prop.key}: ${prop.values.join(" ")}`);
+    }
+  }
+
+  return {
+    path: raw.path,
+    basename: raw.basename,
+    folder: raw.folder,
+    title: raw.title,
+    aliases: raw.aliases,
+    tags,
+    properties,
+    body: raw.body,
+    mtime: raw.mtime,
+    normPath: normalizeText(raw.path),
+    normBasename: normalizeText(raw.basename),
+    normTitle: normalizeText(raw.title),
+    normAliases: raw.aliases.map((a) => normalizeText(a)),
+    normTags: tags.map((t) => normalizeText(t)),
+    normBody: normalizeText(raw.body),
+    normAllPropsText: normalizeText(propParts.join("\n")),
+  };
+}
+
+/**
+ * Aggregate tag frequencies across documents, grouped diacritic-insensitively.
+ */
+export function buildTagStats(docs: IndexedDocument[]): TagStat[] {
+  const map = new Map<string, { counts: Map<string, number>; total: number }>();
+
+  for (const doc of docs) {
+    const seenInDoc = new Set<string>();
+    for (let i = 0; i < doc.tags.length; i++) {
+      const tag = doc.tags[i];
+      const norm = doc.normTags[i];
+      if (seenInDoc.has(norm)) continue;
+      seenInDoc.add(norm);
+
+      let entry = map.get(norm);
+      if (!entry) {
+        entry = { counts: new Map(), total: 0 };
+        map.set(norm, entry);
+      }
+      entry.total++;
+      entry.counts.set(tag, (entry.counts.get(tag) ?? 0) + 1);
+    }
+  }
+
+  const stats: TagStat[] = [];
+  for (const [normTag, entry] of map.entries()) {
+    let bestTag = normTag;
+    let bestCount = -1;
+    for (const [spelling, cnt] of entry.counts.entries()) {
+      if (cnt > bestCount) {
+        bestTag = spelling;
+        bestCount = cnt;
+      }
+    }
+    stats.push({ tag: bestTag, normTag, count: entry.total });
+  }
+
+  stats.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  return stats;
+}
+
+/**
+ * Aggregate frontmatter property keys & values, grouping diacritic/case variants
+ * (e.g. `datum` + `dátum`, `mam` + `Mám`).
+ */
+export function buildPropertyStats(docs: IndexedDocument[]): PropertyKeyStat[] {
+  const map = new Map<
+    string,
+    {
+      keyCounts: Map<string, number>;
+      docCount: number;
+      valueGroups: Map<string, { counts: Map<string, number>; total: number }>;
+    }
+  >();
+
+  for (const doc of docs) {
+    const seenKeysInDoc = new Set<string>();
+    const seenValuesInDoc = new Map<string, Set<string>>();
+
+    for (const prop of doc.properties) {
+      let entry = map.get(prop.normKey);
+      if (!entry) {
+        entry = { keyCounts: new Map(), docCount: 0, valueGroups: new Map() };
+        map.set(prop.normKey, entry);
+      }
+
+      if (!seenKeysInDoc.has(prop.normKey)) {
+        seenKeysInDoc.add(prop.normKey);
+        entry.docCount++;
+      }
+      entry.keyCounts.set(prop.key, (entry.keyCounts.get(prop.key) ?? 0) + 1);
+
+      let docValSet = seenValuesInDoc.get(prop.normKey);
+      if (!docValSet) {
+        docValSet = new Set();
+        seenValuesInDoc.set(prop.normKey, docValSet);
+      }
+
+      for (let i = 0; i < prop.values.length; i++) {
+        const val = prop.values[i];
+        const normVal = prop.normValues[i];
+        if (!normVal) continue;
+        let vGroup = entry.valueGroups.get(normVal);
+        if (!vGroup) {
+          vGroup = { counts: new Map(), total: 0 };
+          entry.valueGroups.set(normVal, vGroup);
+        }
+        vGroup.counts.set(val, (vGroup.counts.get(val) ?? 0) + 1);
+        if (!docValSet.has(normVal)) {
+          docValSet.add(normVal);
+          vGroup.total++;
+        }
+      }
+    }
+  }
+
+  const stats: PropertyKeyStat[] = [];
+  for (const [normKey, entry] of map.entries()) {
+    const sortedSpellings = Array.from(entry.keyCounts.entries()).sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
+    );
+    const canonical = sortedSpellings[0][0];
+    const variants = sortedSpellings.slice(1).map(([k]) => k);
+
+    const values: PropertyValueStat[] = [];
+    for (const [normValue, vGroup] of entry.valueGroups.entries()) {
+      let bestVal = normValue;
+      let bestCount = -1;
+      for (const [spelling, cnt] of vGroup.counts.entries()) {
+        if (cnt > bestCount) {
+          bestVal = spelling;
+          bestCount = cnt;
+        }
+      }
+      values.push({ value: bestVal, normValue, count: vGroup.total });
+    }
+    values.sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+
+    stats.push({
+      key: canonical,
+      normKey,
+      variants,
+      count: entry.docCount,
+      values,
+    });
+  }
+
+  stats.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  return stats;
+}
+
+function rankSubstringMatch(candidate: string, query: string, segmentChar = "/"): number {
+  if (!query) return 10;
+  if (candidate === query) return 100;
+  if (candidate.startsWith(query)) return 80;
+  if (candidate.includes(`${segmentChar}${query}`)) return 70;
+  if (candidate.includes(` ${query}`) || candidate.includes(`-${query}`) || candidate.includes(`_${query}`)) {
+    return 60;
+  }
+  if (candidate.includes(query)) return 40;
+  return 0;
+}
+
+/**
+ * Suggest tags matching `rawQuery` anywhere inside the tag name (diacritic-insensitive).
+ * Example: "topanky" or "topánky" matches "oblecenie/topanky".
+ */
+export function suggestTags(tagStats: TagStat[], rawQuery: string, limit: number): TagStat[] {
+  const normQuery = normalizeText(rawQuery.replace(/^#+/, "").trim());
+  const ranked: Array<{ stat: TagStat; rank: number }> = [];
+
+  for (const stat of tagStats) {
+    const rank = rankSubstringMatch(stat.normTag, normQuery, "/");
+    if (rank > 0) {
+      ranked.push({ stat, rank });
+    }
+  }
+
+  ranked.sort(
+    (a, b) =>
+      b.rank - a.rank ||
+      b.stat.count - a.stat.count ||
+      a.stat.tag.length - b.stat.tag.length ||
+      a.stat.tag.localeCompare(b.stat.tag)
+  );
+  return ranked.slice(0, limit).map((r) => r.stat);
+}
+
+/**
+ * Suggest frontmatter property keys matching `rawQuery` (diacritic-insensitive substring).
+ */
+export function suggestPropertyKeys(
+  propStats: PropertyKeyStat[],
+  rawQuery: string,
+  limit: number
+): PropertyKeyStat[] {
+  const normQuery = normalizeText(rawQuery.trim());
+  const ranked: Array<{ stat: PropertyKeyStat; rank: number }> = [];
+
+  for (const stat of propStats) {
+    const rank = rankSubstringMatch(stat.normKey, normQuery, "_");
+    if (rank > 0) {
+      ranked.push({ stat, rank });
+    }
+  }
+
+  ranked.sort(
+    (a, b) =>
+      b.rank - a.rank ||
+      b.stat.count - a.stat.count ||
+      a.stat.key.localeCompare(b.stat.key)
+  );
+  return ranked.slice(0, limit).map((r) => r.stat);
+}
+
+/**
+ * Suggest values for a property key (matching diacritic/case variants of the key),
+ * filtered by diacritic-insensitive substring anywhere inside the value.
+ */
+export function suggestPropertyValues(
+  propStats: PropertyKeyStat[],
+  rawKey: string,
+  rawValueQuery: string,
+  limit: number
+): PropertyValueStat[] {
+  const normKey = normalizeText(rawKey.trim());
+  if (!normKey) return [];
+
+  const stat = propStats.find((p) => p.normKey === normKey);
+  if (!stat) return [];
+
+  const normQuery = normalizeText(rawValueQuery.trim());
+  const ranked: Array<{ stat: PropertyValueStat; rank: number }> = [];
+
+  for (const val of stat.values) {
+    const rank = rankSubstringMatch(val.normValue, normQuery, " ");
+    if (rank > 0) {
+      ranked.push({ stat: val, rank });
+    }
+  }
+
+  ranked.sort(
+    (a, b) =>
+      b.rank - a.rank ||
+      b.stat.count - a.stat.count ||
+      a.stat.value.length - b.stat.value.length ||
+      a.stat.value.localeCompare(b.stat.value)
+  );
+  return ranked.slice(0, limit).map((r) => r.stat);
+}
+
+function countOccurrences(haystack: string, needle: string, maxCount = 10): number {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  while (count < maxCount) {
+    const found = haystack.indexOf(needle, idx);
+    if (found === -1) break;
+    count++;
+    idx = found + needle.length;
+  }
+  return count;
+}
+
+/**
+ * Build a readable single-line excerpt around the first match in `body`, preserving
+ * original accents while returning accurate highlight ranges within the excerpt.
+ */
+export function extractSnippet(
+  body: string,
+  normTerms: string[],
+  maxLength = 150
+): { snippet: string; ranges: TextRange[] } {
+  const compact = body.replace(/\s+/g, " ").trim();
+  if (!compact) {
+    return { snippet: "", ranges: [] };
+  }
+
+  const validTerms = normTerms.filter((t) => t.length > 0);
+  if (validTerms.length === 0) {
+    const snippet = compact.length > maxLength ? `${compact.slice(0, maxLength).trimEnd()}…` : compact;
+    return { snippet, ranges: [] };
+  }
+
+  const { normalized, starts } = buildNormalizedWithMap(compact);
+  let firstMatchIdx = -1;
+  for (const term of validTerms) {
+    const idx = normalized.indexOf(term);
+    if (idx !== -1 && (firstMatchIdx === -1 || idx < firstMatchIdx)) {
+      firstMatchIdx = idx;
+    }
+  }
+
+  if (firstMatchIdx === -1) {
+    const snippet = compact.length > maxLength ? `${compact.slice(0, maxLength).trimEnd()}…` : compact;
+    return { snippet, ranges: [] };
+  }
+
+  const origCenter = starts[firstMatchIdx] ?? 0;
+  const lead = 48;
+  let sliceStart = Math.max(0, origCenter - lead);
+  if (sliceStart > 0) {
+    const prevSpace = compact.indexOf(" ", sliceStart);
+    if (prevSpace !== -1 && prevSpace - sliceStart < 18) {
+      sliceStart = prevSpace + 1;
+    }
+  }
+
+  let sliceEnd = Math.min(compact.length, sliceStart + maxLength);
+  if (sliceEnd < compact.length) {
+    const nextSpace = compact.lastIndexOf(" ", sliceEnd);
+    if (nextSpace > sliceStart + 60) {
+      sliceEnd = nextSpace;
+    }
+  }
+
+  const prefix = sliceStart > 0 ? "…" : "";
+  const suffix = sliceEnd < compact.length ? "…" : "";
+  const snippet = `${prefix}${compact.slice(sliceStart, sliceEnd).trim()}${suffix}`;
+  const ranges = findHighlightRanges(snippet, validTerms);
+  return { snippet, ranges };
+}
+
+/**
+ * Execute a full diacritic-insensitive search across all indexed documents.
+ */
+export function searchDocuments(
+  docs: IndexedDocument[],
+  rawQuery: string,
+  options: SearchOptions
+): SearchOutput {
+  const tokens = parseQuery(rawQuery);
+  const tagTokens = tokens.filter(
+    (t): t is TagToken => t.type === "tag" && t.normValue.length > 0
+  );
+  const propTokens = tokens.filter(
+    (t): t is PropertyToken => t.type === "property" && t.normKey.length > 0
+  );
+  const textTokens = tokens.filter(
+    (t): t is TextToken => t.type === "text" && t.normValue.length > 0
+  );
+  const textTerms = textTokens.map((t) => t.normValue);
+
+  const hasAnyFilter = tagTokens.length > 0 || propTokens.length > 0 || textTokens.length > 0;
+
+  if (!hasAnyFilter) {
+    const recent = [...docs]
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, options.limit)
+      .map((doc) => ({
+        doc,
+        score: 0,
+        snippet: extractSnippet(doc.body, [], 130).snippet,
+        snippetRanges: [],
+        titleRanges: [],
+        matchedTags: [],
+        matchedProperties: [],
+      }));
+    return { results: recent, total: docs.length, tokens, textTerms };
+  }
+
+  const knownKeys =
+    options.knownNormPropertyKeys ??
+    new Set(docs.flatMap((d) => d.properties.map((p) => p.normKey)));
+
+  const matches: SearchResult[] = [];
+
+  for (const doc of docs) {
+    let score = 0;
+    let ok = true;
+    const matchedTags: string[] = [];
+    const matchedProperties: MatchedProperty[] = [];
+
+    // 1. Tag filters (diacritic-insensitive substring anywhere in tag)
+    for (const tagTok of tagTokens) {
+      let bestTagScore = 0;
+      let matchedTag: string | null = null;
+
+      for (let i = 0; i < doc.normTags.length; i++) {
+        const nt = doc.normTags[i];
+        if (nt === tagTok.normValue) {
+          if (60 > bestTagScore) {
+            bestTagScore = 60;
+            matchedTag = doc.tags[i];
+          }
+        } else if (nt.startsWith(`${tagTok.normValue}/`)) {
+          if (50 > bestTagScore) {
+            bestTagScore = 50;
+            matchedTag = doc.tags[i];
+          }
+        } else if (nt.includes(tagTok.normValue)) {
+          if (35 > bestTagScore) {
+            bestTagScore = 35;
+            matchedTag = doc.tags[i];
+          }
+        }
+      }
+
+      if (bestTagScore === 0) {
+        ok = false;
+        break;
+      }
+      score += bestTagScore;
+      if (matchedTag && !matchedTags.includes(matchedTag)) {
+        matchedTags.push(matchedTag);
+      }
+    }
+    if (!ok) continue;
+
+    // 2. Property filters (@key, @key:, @key:value)
+    for (const propTok of propTokens) {
+      const useExactKey = knownKeys.has(propTok.normKey);
+      let matchedProp: MatchedProperty | null = null;
+      let propScore = 0;
+      const wantValue =
+        propTok.hasValueSeparator && propTok.normValue.length > 0 && propTok.normValue !== "*";
+
+      for (const prop of doc.properties) {
+        const keyMatches = useExactKey
+          ? prop.normKey === propTok.normKey
+          : prop.normKey.includes(propTok.normKey);
+        if (!keyMatches) continue;
+
+        if (!wantValue) {
+          if (prop.values.length > 0) {
+            matchedProp = { key: prop.key, value: prop.values.join(", ") };
+            propScore = useExactKey ? 45 : 30;
+            break;
+          }
+          continue;
+        }
+
+        for (let i = 0; i < prop.normValues.length; i++) {
+          const nv = prop.normValues[i];
+          if (nv === propTok.normValue) {
+            matchedProp = { key: prop.key, value: prop.values[i] };
+            propScore = 65;
+            break;
+          }
+          if (nv.includes(propTok.normValue)) {
+            if (50 > propScore) {
+              matchedProp = { key: prop.key, value: prop.values[i] };
+              propScore = 50;
+            }
+          }
+        }
+        if (propScore === 65) break;
+      }
+
+      if (!matchedProp) {
+        ok = false;
+        break;
+      }
+      score += propScore;
+      matchedProperties.push(matchedProp);
+    }
+    if (!ok) continue;
+
+    // 3. Full-text filters (diacritic-insensitive across title, filename, path, aliases, tags, props, body)
+    for (const term of textTerms) {
+      let termScore = 0;
+
+      if (doc.normBasename === term || doc.normTitle === term) {
+        termScore += 120;
+      } else if (doc.normBasename.startsWith(term) || doc.normTitle.startsWith(term)) {
+        termScore += 80;
+      } else if (doc.normBasename.includes(term) || doc.normTitle.includes(term)) {
+        termScore += 55;
+      }
+
+      if (doc.normAliases.some((a) => a.includes(term))) {
+        termScore += 45;
+      }
+
+      if (doc.normPath.includes(term)) {
+        termScore += 15;
+      }
+
+      const matchedTextTagIdx = doc.normTags.findIndex((t) => t.includes(term));
+      if (matchedTextTagIdx !== -1) {
+        termScore += 25;
+        const tag = doc.tags[matchedTextTagIdx];
+        if (!matchedTags.includes(tag)) matchedTags.push(tag);
+      }
+
+      if (options.searchFrontmatter && doc.normAllPropsText.includes(term)) {
+        termScore += 20;
+        for (const prop of doc.properties) {
+          if (matchedProperties.length >= 3) break;
+          const hitIdx = prop.normValues.findIndex((v) => v.includes(term));
+          if (hitIdx !== -1) {
+            const val = prop.values[hitIdx];
+            if (!matchedProperties.some((mp) => mp.key === prop.key && mp.value === val)) {
+              matchedProperties.push({ key: prop.key, value: val });
+            }
+          }
+        }
+      }
+
+      const bodyHits = countOccurrences(doc.normBody, term, 12);
+      if (bodyHits > 0) {
+        termScore += 10 + Math.min(bodyHits, 10) * 3;
+      }
+
+      if (termScore === 0) {
+        ok = false;
+        break;
+      }
+      score += termScore;
+    }
+    if (!ok) continue;
+
+    // Slight recency tie-breaker (bounded so relevance dominates)
+    const recencyBoost = Math.max(0, Math.min(5, doc.mtime / 1e13));
+    score += recencyBoost;
+
+    const displayTitle = doc.title || doc.basename;
+    const titleRanges = findHighlightRanges(displayTitle, textTerms);
+    const { snippet, ranges: snippetRanges } = extractSnippet(doc.body, textTerms);
+
+    matches.push({
+      doc,
+      score,
+      snippet,
+      snippetRanges,
+      titleRanges,
+      matchedTags,
+      matchedProperties,
+    });
+  }
+
+  matches.sort((a, b) => b.score - a.score || b.doc.mtime - a.doc.mtime);
+  return {
+    results: matches.slice(0, options.limit),
+    total: matches.length,
+    tokens,
+    textTerms,
+  };
+}
