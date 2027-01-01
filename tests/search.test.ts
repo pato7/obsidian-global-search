@@ -12,8 +12,11 @@ import {
   buildTagStats,
   createIndexedDocument,
   extractSnippet,
+  findFirstMatchLine,
   searchDocuments,
+  splitFrontmatter,
   stripFrontmatter,
+  stripMarkdownForSnippet,
   suggestPropertyKeys,
   suggestPropertyValues,
   suggestTags,
@@ -243,5 +246,120 @@ test("extractSnippet preserves original accents and returns matching highlight r
   assert.deepEqual(
     ranges.map((r) => snippet.slice(r.start, r.end)),
     ["topánky"]
+  );
+});
+
+test("parseQuery and searchDocuments support exclusion syntax without breaking hyphenated words", () => {
+  const tokens = parseQuery('black-white -bunda -#waterproof -@mam:true -"stare mesto"');
+  assert.equal(tokens.length, 5);
+  assert.equal(tokens[0].type, "text");
+  assert.equal(tokens[0].negated, false);
+  assert.equal(tokens[1].type, "text");
+  assert.equal(tokens[1].negated, true);
+  assert.equal(tokens[2].type, "tag");
+  assert.equal(tokens[2].negated, true);
+  assert.equal(tokens[3].type, "property");
+  assert.equal(tokens[3].negated, true);
+  assert.equal(tokens[4].type, "text");
+  assert.equal(tokens[4].negated, true);
+
+  // Negated tag excludes Salomon XT-6
+  const exclTag = searchDocuments(SAMPLE_DOCS, "#oblecenie -#waterproof", {
+    limit: 10,
+    searchFrontmatter: true,
+  });
+  assert.deepEqual(
+    exclTag.results.map((r) => r.doc.basename),
+    ["Winter Jacket"]
+  );
+
+  // Negated property value excludes items with farba matching black
+  const exclProp = searchDocuments(SAMPLE_DOCS, "@farba -@farba:black", {
+    limit: 10,
+    searchFrontmatter: true,
+  });
+  assert.deepEqual(
+    exclProp.results.map((r) => r.doc.basename).sort(),
+    ["Barcelona", "Winter Jacket"]
+  );
+
+  // Negated text excludes matching notes and never enters highlight textTerms
+  const exclText = searchDocuments(SAMPLE_DOCS, "oblecenie -zima", {
+    limit: 10,
+    searchFrontmatter: true,
+  });
+  assert.deepEqual(exclText.textTerms, ["oblecenie"]);
+  assert.deepEqual(
+    exclText.results.map((r) => r.doc.basename),
+    ["Salomon XT-6"]
+  );
+
+  // Negated property formatting keeps '-' prefix
+  assert.equal(formatPropertyValueToken("farba", "Rock Blue", true), '-@farba:"Rock Blue"');
+
+  // Negated autocomplete replacement preserves '-'
+  const negTok = parseQuery("salomon -#top");
+  const replaced = applyTokenReplacement("salomon -#top", negTok[1], "-#oblecenie/topanky", true);
+  assert.equal(replaced.query, "salomon -#oblecenie/topanky ");
+});
+
+test("stripMarkdownForSnippet cleans headings, links, embeds, and formatting", () => {
+  const md = [
+    "# Zajo Raven M Pull",
+    "## Popis produktu",
+    "![[photo.png]]",
+    "- [x] **Teplý** a _ľahký_ [[Merino|merino rolák]] na [web](https://example.com).",
+  ].join("\n");
+
+  const cleaned = stripMarkdownForSnippet(md);
+  assert.equal(cleaned, "Zajo Raven M Pull Popis produktu Teplý a ľahký merino rolák na web.");
+});
+
+test("splitFrontmatter and findFirstMatchLine return accurate 0-based file line numbers", () => {
+  const raw = [
+    "---",
+    "title: Test",
+    "farba: black",
+    "---",
+    "",
+    "# Nadpis",
+    "Prvý riadok",
+    "Druhý riadok obsahuje topánky.",
+  ].join("\n");
+
+  const { body, bodyLineOffset } = splitFrontmatter(raw);
+  assert.equal(bodyLineOffset, 4);
+  assert.equal(findFirstMatchLine(body, bodyLineOffset, ["topanky"]), 7);
+  assert.equal(findFirstMatchLine(body, bodyLineOffset, ["neexistuje"]), null);
+});
+
+test("searchDocuments boosts matches in H1 over H2 over H3 over plain body", () => {
+  const make = (name: string, h1: string[], h2: string[], h3: string[], body: string) =>
+    createIndexedDocument({
+      path: `${name}.md`,
+      basename: name,
+      folder: "",
+      title: name,
+      aliases: [],
+      tags: [],
+      properties: [],
+      headings1: h1,
+      headings2: h2,
+      headings3: h3,
+      body,
+      mtime: 1000,
+    });
+
+  const docs = [
+    make("BodyOnly", [], [], [], "Membrána goretex je spomenutá tu."),
+    make("InH3", [], [], ["Vlastnosti goretex"], "Membrána goretex je spomenutá tu."),
+    make("InH2", [], ["Test goretex"], [], "Membrána goretex je spomenutá tu."),
+    make("InH1", ["Bunda goretex"], [], [], "Membrána goretex je spomenutá tu."),
+  ];
+
+  const res = searchDocuments(docs, "goretex", { limit: 10, searchFrontmatter: true });
+  assert.deepEqual(
+    res.results.map((r) => r.doc.basename),
+    ["InH1", "InH2", "InH3", "BodyOnly"]
   );
 });

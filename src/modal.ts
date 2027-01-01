@@ -1,4 +1,4 @@
-import { App, Modal, TFile, setIcon } from "obsidian";
+import { App, MarkdownView, Modal, TFile, setIcon } from "obsidian";
 import { TextRange, findHighlightRanges } from "./normalize";
 import {
   ActiveTokenInfo,
@@ -90,7 +90,7 @@ export class GlobalSearchModal extends Modal {
       type: "text",
       cls: "ogs-input",
       attr: {
-        placeholder: "Search notes… (# for tags, @ for properties)",
+        placeholder: "Search notes… (# tag, @ property, - exclude)",
         spellcheck: "false",
         autocomplete: "off",
       },
@@ -120,6 +120,21 @@ export class GlobalSearchModal extends Modal {
 
     // Results list
     this.resultsEl = contentEl.createDiv({ cls: "ogs-results" });
+
+    // Keyboard shortcut footer (hidden on mobile)
+    const footerEl = contentEl.createDiv({ cls: "ogs-footer" });
+    const hints: Array<[string, string]> = [
+      ["↑↓", "Navigate"],
+      ["↵", "Open"],
+      ["Ctrl+↵", "New tab"],
+      ["-term", "Exclude"],
+      ["Esc", "Close"],
+    ];
+    for (const [key, label] of hints) {
+      const hint = footerEl.createSpan({ cls: "ogs-hint" });
+      hint.createEl("kbd", { text: key });
+      hint.appendText(label);
+    }
 
     // Restore last query for faster iterative searching
     if (this.plugin.lastQuery) {
@@ -230,6 +245,8 @@ export class GlobalSearchModal extends Modal {
     }
 
     const maxSuggestions = this.plugin.settings.maxSuggestions;
+    const isNegated = active.token.negated;
+    const negPrefix = isNegated ? "-" : "";
     const items: AutocompleteItem[] = [];
 
     if (active.kind === "tag") {
@@ -239,7 +256,7 @@ export class GlobalSearchModal extends Modal {
           kind: "tag",
           label: `#${s.tag}`,
           count: s.count,
-          replacement: `#${s.tag}`,
+          replacement: `${negPrefix}#${s.tag}`,
           appendSpace: true,
         });
       }
@@ -256,7 +273,7 @@ export class GlobalSearchModal extends Modal {
           label: `@${s.key}`,
           secondary,
           count: s.count,
-          replacement: `@${s.key}:`,
+          replacement: `${negPrefix}@${s.key}:`,
           appendSpace: false,
           reopenAfterInsert: true,
         });
@@ -274,7 +291,7 @@ export class GlobalSearchModal extends Modal {
           label: s.value,
           secondary: `@${active.propertyKey}:`,
           count: s.count,
-          replacement: formatPropertyValueToken(active.propertyKey, s.value),
+          replacement: formatPropertyValueToken(active.propertyKey, s.value, isNegated),
           appendSpace: true,
         });
       }
@@ -388,7 +405,7 @@ export class GlobalSearchModal extends Modal {
 
     const cursor = this.inputEl.selectionStart ?? rawQuery.length;
     const active = getActiveToken(rawQuery, cursor);
-    if (active && active.kind !== "text") {
+    if (active && (active.kind !== "text" || active.token.negated)) {
       this.tagChipsEl.addClass("ogs-hidden");
       return;
     }
@@ -547,7 +564,27 @@ export class GlobalSearchModal extends Modal {
     const abstract = this.app.vault.getAbstractFileByPath(result.doc.path);
     if (!(abstract instanceof TFile)) return;
     const leaf = this.app.workspace.getLeaf(newTab ? "tab" : false);
-    await leaf.openFile(abstract);
+    const matchLine = result.matchLine;
+
+    if (matchLine !== null) {
+      await leaf.openFile(abstract, { eState: { line: matchLine } });
+      const view = leaf.view;
+      if (view instanceof MarkdownView && view.editor) {
+        const lineCount = view.editor.lineCount();
+        const targetLine = Math.max(0, Math.min(matchLine, lineCount - 1));
+        view.editor.setCursor({ line: targetLine, ch: 0 });
+        view.editor.scrollIntoView(
+          {
+            from: { line: targetLine, ch: 0 },
+            to: { line: targetLine, ch: 0 },
+          },
+          true
+        );
+      }
+    } else {
+      await leaf.openFile(abstract);
+    }
+
     this.close();
   }
 

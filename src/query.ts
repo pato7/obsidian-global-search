@@ -6,6 +6,7 @@ export interface TextToken {
   value: string;
   normValue: string;
   quoted: boolean;
+  negated: boolean;
   start: number;
   end: number;
 }
@@ -15,6 +16,7 @@ export interface TagToken {
   raw: string;
   value: string;
   normValue: string;
+  negated: boolean;
   start: number;
   end: number;
 }
@@ -29,6 +31,7 @@ export interface PropertyToken {
   value: string;
   normValue: string;
   quotedValue: boolean;
+  negated: boolean;
   start: number;
   end: number;
 }
@@ -74,6 +77,7 @@ function readQuotedSegment(input: string, startQuoteIdx: number): { value: strin
  *   - plain word or "quoted phrase"
  *   - #tag or #parent/child
  *   - @property, @property:value, @property:"multi word", @property=value
+ *   - leading '-' negates any token: -word, -"phrase", -#tag, -@property, -@property:value
  */
 export function parseQuery(input: string): QueryToken[] {
   const tokens: QueryToken[] = [];
@@ -84,26 +88,32 @@ export function parseQuery(input: string): QueryToken[] {
     if (i >= input.length) break;
 
     const start = i;
+    let negated = false;
+    if (input[i] === "-" && i + 1 < input.length && !isWhitespace(input[i + 1])) {
+      negated = true;
+      i++;
+    }
     const ch = input[i];
 
-    // Tag token: #...
+    // Tag token: #... or -#...
     if (ch === "#") {
       i++;
       while (i < input.length && !isWhitespace(input[i])) i++;
       const raw = input.slice(start, i);
-      const value = raw.slice(1);
+      const value = input.slice(start + (negated ? 2 : 1), i);
       tokens.push({
         type: "tag",
         raw,
         value,
         normValue: normalizeText(value),
+        negated,
         start,
         end: i,
       });
       continue;
     }
 
-    // Property token: @key, @key:value, @key:"quoted value", @key=value
+    // Property token: @key, @key:value, @key:"quoted value", @key=value (or negated with '-')
     if (ch === "@") {
       i++;
       const keyStart = i;
@@ -138,6 +148,7 @@ export function parseQuery(input: string): QueryToken[] {
           value,
           normValue: normalizeText(value),
           quotedValue,
+          negated,
           start,
           end: i,
         });
@@ -153,6 +164,7 @@ export function parseQuery(input: string): QueryToken[] {
           value: "",
           normValue: "",
           quotedValue: false,
+          negated,
           start,
           end: i,
         });
@@ -160,7 +172,7 @@ export function parseQuery(input: string): QueryToken[] {
       continue;
     }
 
-    // Quoted phrase: "..."
+    // Quoted phrase: "..." or -"..."
     if (ch === '"') {
       const quoted = readQuotedSegment(input, i);
       i = quoted.end;
@@ -171,21 +183,25 @@ export function parseQuery(input: string): QueryToken[] {
         value: quoted.value,
         normValue: normalizeText(quoted.value),
         quoted: true,
+        negated,
         start,
         end: i,
       });
       continue;
     }
 
-    // Plain word
+    // Plain word or -word
+    const wordStart = i;
     while (i < input.length && !isWhitespace(input[i])) i++;
     const raw = input.slice(start, i);
+    const value = input.slice(wordStart, i);
     tokens.push({
       type: "text",
       raw,
-      value: raw,
-      normValue: normalizeText(raw),
+      value,
+      normValue: normalizeText(value),
       quoted: false,
+      negated,
       start,
       end: i,
     });
@@ -249,11 +265,12 @@ export function applyTokenReplacement(
 /**
  * Format a property value for insertion into a query token, quoting when needed.
  */
-export function formatPropertyValueToken(key: string, value: string): string {
+export function formatPropertyValueToken(key: string, value: string, negated = false): string {
+  const prefix = negated ? "-" : "";
   const needsQuotes = /\s|["\\]/.test(value);
   if (!needsQuotes) {
-    return `@${key}:${value}`;
+    return `${prefix}@${key}:${value}`;
   }
   const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  return `@${key}:"${escaped}"`;
+  return `${prefix}@${key}:"${escaped}"`;
 }

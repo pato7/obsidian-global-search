@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clickable matching tag chips shown when typing plain search words (toggleable in settings).
 - Live `@property` autocomplete dropdown for frontmatter keys (grouping case and diacritic variants such as `datum`/`dátum` and `mam`/`Mám`) and property values (e.g. `@farba:black` matches `Matte Black-White`, `@farba:cierna` matches `Čierna`).
 - Quote support for multi-word phrases and property values (`@farba:"Rock Blue"`).
+- Exclusion operator (`-word`, `-"phrase"`, `-#tag`, `-@property`, `-@property:value`) with autocomplete preserving the `-` prefix.
+- Clean Markdown snippet formatting (strips heading markers, formatting markers, image embeds, and simplifies wikilinks/links before highlighting).
+- Separate relevance weighting for `H1`, `H2`, and `H3` headings.
+- Jump directly to the first matching line when opening a note (including new tab via `Ctrl+Enter`).
+- Keyboard shortcut footer in the search modal (hidden on mobile).
 - Accurate match highlighting preserving original accented characters in titles and snippets.
 - Lazy in-memory vault index with incremental updates on create, modify, delete, rename, and metadata changes.
 - Plugin settings tab for max results, max suggestions, plain-text tag chips, frontmatter search, ribbon icon, excluded folders, and manual index rebuild.

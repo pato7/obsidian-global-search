@@ -17,6 +17,7 @@ export interface IndexedDocument {
   tags: string[]; // stored without leading '#'
   properties: IndexedProperty[];
   body: string;
+  bodyLineOffset: number;
   mtime: number;
 
   // Precomputed normalized fields
@@ -24,6 +25,9 @@ export interface IndexedDocument {
   normBasename: string;
   normTitle: string;
   normAliases: string[];
+  normHeadings1: string[];
+  normHeadings2: string[];
+  normHeadings3: string[];
   normTags: string[];
   normBody: string;
   normAllPropsText: string;
@@ -62,6 +66,7 @@ export interface SearchResult {
   titleRanges: TextRange[];
   matchedTags: string[];
   matchedProperties: MatchedProperty[];
+  matchLine: number | null;
 }
 
 export interface SearchOptions {
@@ -86,6 +91,10 @@ export interface RawDocumentInput {
   tags: string[];
   properties: Array<{ key: string; values: string[] }>;
   body: string;
+  bodyLineOffset?: number;
+  headings1?: string[];
+  headings2?: string[];
+  headings3?: string[];
   mtime: number;
 }
 
@@ -107,18 +116,83 @@ export function cleanTags(rawTags: string[]): string[] {
 }
 
 /**
+ * Split YAML frontmatter from raw markdown content and return the body along
+ * with the 0-based line offset where the body begins in the original file.
+ */
+export function splitFrontmatter(markdown: string): { body: string; bodyLineOffset: number } {
+  if (!markdown.startsWith("---")) return { body: markdown, bodyLineOffset: 0 };
+  const afterOpening = markdown.slice(3);
+  if (!afterOpening.startsWith("\n") && !afterOpening.startsWith("\r\n")) {
+    return { body: markdown, bodyLineOffset: 0 };
+  }
+  const endMatch = /\r?\n---(?:\r?\n|$)/.exec(afterOpening);
+  if (!endMatch) return { body: markdown, bodyLineOffset: 0 };
+  const cutIndex = 3 + endMatch.index + endMatch[0].length;
+  const headerPart = markdown.slice(0, cutIndex);
+  const bodyLineOffset = headerPart.split(/\r?\n/).length - 1;
+  return {
+    body: markdown.slice(cutIndex),
+    bodyLineOffset,
+  };
+}
+
+/**
  * Remove YAML frontmatter block from raw markdown content so body snippets
  * only show actual note prose.
  */
 export function stripFrontmatter(markdown: string): string {
-  if (!markdown.startsWith("---")) return markdown;
-  const afterOpening = markdown.slice(3);
-  if (!afterOpening.startsWith("\n") && !afterOpening.startsWith("\r\n")) {
-    return markdown;
+  return splitFrontmatter(markdown).body;
+}
+
+/**
+ * Strip common Markdown syntax so snippets read cleanly while keeping words
+ * intact for diacritic-insensitive highlighting.
+ */
+export function stripMarkdownForSnippet(input: string): string {
+  return input
+    // Image embeds: ![[img.png]] and ![alt](url)
+    .replace(/!\[\[[^\]]*\]\]/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    // Wikilinks: [[Target|Alias]] -> Alias, [[Target#Heading]] -> Target, [[Target]] -> Target
+    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?\|([^\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^\]|#]+)(?:#[^\]]*)?\]\]/g, "$1")
+    // Markdown links: [text](url) -> text
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    // Fenced code block markers
+    .replace(/^[ \t]*```[^\r\n]*$/gm, " ")
+    // Headings, blockquotes, checkboxes, list bullets, horizontal rules
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*>[ \t]?/gm, "")
+    .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
+    .replace(/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/gm, " ")
+    // Inline formatting markers
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|$|[.,!?;:])/g, "$1")
+    // Collapse whitespace
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Find the 0-based line number in the original file for the first body match.
+ */
+export function findFirstMatchLine(
+  body: string,
+  bodyLineOffset: number,
+  normTerms: string[]
+): number | null {
+  const validTerms = normTerms.filter((t) => t.length > 0);
+  if (!body || validTerms.length === 0) return null;
+
+  const lines = body.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    const normLine = normalizeText(lines[i]);
+    if (validTerms.some((term) => normLine.includes(term))) {
+      return bodyLineOffset + i;
+    }
   }
-  const endMatch = /\r?\n---(?:\r?\n|$)/.exec(afterOpening);
-  if (!endMatch) return markdown;
-  return afterOpening.slice(endMatch.index + endMatch[0].length);
+  return null;
 }
 
 /**
@@ -154,11 +228,15 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
     tags,
     properties,
     body: raw.body,
+    bodyLineOffset: raw.bodyLineOffset ?? 0,
     mtime: raw.mtime,
     normPath: normalizeText(raw.path),
     normBasename: normalizeText(raw.basename),
     normTitle: normalizeText(raw.title),
     normAliases: raw.aliases.map((a) => normalizeText(a)),
+    normHeadings1: (raw.headings1 ?? []).map((h) => normalizeText(h)),
+    normHeadings2: (raw.headings2 ?? []).map((h) => normalizeText(h)),
+    normHeadings3: (raw.headings3 ?? []).map((h) => normalizeText(h)),
     normTags: tags.map((t) => normalizeText(t)),
     normBody: normalizeText(raw.body),
     normAllPropsText: normalizeText(propParts.join("\n")),
@@ -418,7 +496,7 @@ export function extractSnippet(
   normTerms: string[],
   maxLength = 150
 ): { snippet: string; ranges: TextRange[] } {
-  const compact = body.replace(/\s+/g, " ").trim();
+  const compact = stripMarkdownForSnippet(body);
   if (!compact) {
     return { snippet: "", ranges: [] };
   }
@@ -468,6 +546,47 @@ export function extractSnippet(
   return { snippet, ranges };
 }
 
+function docMatchesPropertyToken(
+  doc: IndexedDocument,
+  propTok: PropertyToken,
+  useExactKey: boolean
+): { matched: MatchedProperty; score: number } | null {
+  let matchedProp: MatchedProperty | null = null;
+  let propScore = 0;
+  const wantValue =
+    propTok.hasValueSeparator && propTok.normValue.length > 0 && propTok.normValue !== "*";
+
+  for (const prop of doc.properties) {
+    const keyMatches = useExactKey
+      ? prop.normKey === propTok.normKey
+      : prop.normKey.includes(propTok.normKey);
+    if (!keyMatches) continue;
+
+    if (!wantValue) {
+      if (prop.values.length > 0) {
+        return {
+          matched: { key: prop.key, value: prop.values.join(", ") },
+          score: useExactKey ? 45 : 30,
+        };
+      }
+      continue;
+    }
+
+    for (let i = 0; i < prop.normValues.length; i++) {
+      const nv = prop.normValues[i];
+      if (nv === propTok.normValue) {
+        return { matched: { key: prop.key, value: prop.values[i] }, score: 65 };
+      }
+      if (nv.includes(propTok.normValue) && 50 > propScore) {
+        matchedProp = { key: prop.key, value: prop.values[i] };
+        propScore = 50;
+      }
+    }
+  }
+
+  return matchedProp ? { matched: matchedProp, score: propScore } : null;
+}
+
 /**
  * Execute a full diacritic-insensitive search across all indexed documents.
  */
@@ -486,9 +605,18 @@ export function searchDocuments(
   const textTokens = tokens.filter(
     (t): t is TextToken => t.type === "text" && t.normValue.length > 0
   );
-  const textTerms = textTokens.map((t) => t.normValue);
 
-  const hasAnyFilter = tagTokens.length > 0 || propTokens.length > 0 || textTokens.length > 0;
+  const posTagTokens = tagTokens.filter((t) => !t.negated);
+  const negTagTokens = tagTokens.filter((t) => t.negated);
+  const posPropTokens = propTokens.filter((t) => !t.negated);
+  const negPropTokens = propTokens.filter((t) => t.negated);
+  const posTextTokens = textTokens.filter((t) => !t.negated);
+  const negTextTokens = textTokens.filter((t) => t.negated);
+
+  const textTerms = posTextTokens.map((t) => t.normValue);
+
+  const hasAnyFilter =
+    tagTokens.length > 0 || propTokens.length > 0 || textTokens.length > 0;
 
   if (!hasAnyFilter) {
     const recent = [...docs]
@@ -502,6 +630,7 @@ export function searchDocuments(
         titleRanges: [],
         matchedTags: [],
         matchedProperties: [],
+        matchLine: null,
       }));
     return { results: recent, total: docs.length, tokens, textTerms };
   }
@@ -518,8 +647,8 @@ export function searchDocuments(
     const matchedTags: string[] = [];
     const matchedProperties: MatchedProperty[] = [];
 
-    // 1. Tag filters (diacritic-insensitive substring anywhere in tag)
-    for (const tagTok of tagTokens) {
+    // 1. Positive tag filters (diacritic-insensitive substring anywhere in tag)
+    for (const tagTok of posTagTokens) {
       let bestTagScore = 0;
       let matchedTag: string | null = null;
 
@@ -554,56 +683,57 @@ export function searchDocuments(
     }
     if (!ok) continue;
 
-    // 2. Property filters (@key, @key:, @key:value)
-    for (const propTok of propTokens) {
-      const useExactKey = knownKeys.has(propTok.normKey);
-      let matchedProp: MatchedProperty | null = null;
-      let propScore = 0;
-      const wantValue =
-        propTok.hasValueSeparator && propTok.normValue.length > 0 && propTok.normValue !== "*";
-
-      for (const prop of doc.properties) {
-        const keyMatches = useExactKey
-          ? prop.normKey === propTok.normKey
-          : prop.normKey.includes(propTok.normKey);
-        if (!keyMatches) continue;
-
-        if (!wantValue) {
-          if (prop.values.length > 0) {
-            matchedProp = { key: prop.key, value: prop.values.join(", ") };
-            propScore = useExactKey ? 45 : 30;
-            break;
-          }
-          continue;
-        }
-
-        for (let i = 0; i < prop.normValues.length; i++) {
-          const nv = prop.normValues[i];
-          if (nv === propTok.normValue) {
-            matchedProp = { key: prop.key, value: prop.values[i] };
-            propScore = 65;
-            break;
-          }
-          if (nv.includes(propTok.normValue)) {
-            if (50 > propScore) {
-              matchedProp = { key: prop.key, value: prop.values[i] };
-              propScore = 50;
-            }
-          }
-        }
-        if (propScore === 65) break;
-      }
-
-      if (!matchedProp) {
+    // 1b. Excluded tag filters (-#tag)
+    for (const tagTok of negTagTokens) {
+      if (doc.normTags.some((nt) => nt.includes(tagTok.normValue))) {
         ok = false;
         break;
       }
-      score += propScore;
-      matchedProperties.push(matchedProp);
     }
     if (!ok) continue;
 
-    // 3. Full-text filters (diacritic-insensitive across title, filename, path, aliases, tags, props, body)
+    // 2. Positive property filters (@key, @key:, @key:value)
+    for (const propTok of posPropTokens) {
+      const useExactKey = knownKeys.has(propTok.normKey);
+      const hit = docMatchesPropertyToken(doc, propTok, useExactKey);
+      if (!hit) {
+        ok = false;
+        break;
+      }
+      score += hit.score;
+      matchedProperties.push(hit.matched);
+    }
+    if (!ok) continue;
+
+    // 2b. Excluded property filters (-@key, -@key:value)
+    for (const propTok of negPropTokens) {
+      const useExactKey = knownKeys.has(propTok.normKey);
+      if (docMatchesPropertyToken(doc, propTok, useExactKey)) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+
+    // 3. Excluded text filters (-word, -"phrase")
+    for (const negTok of negTextTokens) {
+      const term = negTok.normValue;
+      const hit =
+        doc.normBasename.includes(term) ||
+        doc.normTitle.includes(term) ||
+        doc.normAliases.some((a) => a.includes(term)) ||
+        doc.normPath.includes(term) ||
+        doc.normTags.some((t) => t.includes(term)) ||
+        doc.normBody.includes(term) ||
+        (options.searchFrontmatter && doc.normAllPropsText.includes(term));
+      if (hit) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+
+    // 4. Positive full-text filters (diacritic-insensitive across title, headings, aliases, tags, props, body)
     for (const term of textTerms) {
       let termScore = 0;
 
@@ -617,6 +747,14 @@ export function searchDocuments(
 
       if (doc.normAliases.some((a) => a.includes(term))) {
         termScore += 45;
+      }
+
+      if (doc.normHeadings1.some((h) => h.includes(term))) {
+        termScore += 35;
+      } else if (doc.normHeadings2.some((h) => h.includes(term))) {
+        termScore += 22;
+      } else if (doc.normHeadings3.some((h) => h.includes(term))) {
+        termScore += 14;
       }
 
       if (doc.normPath.includes(term)) {
@@ -664,6 +802,7 @@ export function searchDocuments(
     const displayTitle = doc.title || doc.basename;
     const titleRanges = findHighlightRanges(displayTitle, textTerms);
     const { snippet, ranges: snippetRanges } = extractSnippet(doc.body, textTerms);
+    const matchLine = findFirstMatchLine(doc.body, doc.bodyLineOffset, textTerms);
 
     matches.push({
       doc,
@@ -673,6 +812,7 @@ export function searchDocuments(
       titleRanges,
       matchedTags,
       matchedProperties,
+      matchLine,
     });
   }
 

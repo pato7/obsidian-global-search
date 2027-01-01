@@ -6,7 +6,7 @@ import {
   buildPropertyStats,
   buildTagStats,
   createIndexedDocument,
-  stripFrontmatter,
+  splitFrontmatter,
 } from "./search";
 
 export interface IndexProgress {
@@ -197,8 +197,17 @@ export class VaultIndexStore {
   private async indexFile(file: TFile): Promise<IndexedDocument> {
     const rawContent = await this.app.vault.cachedRead(file);
     const cache = this.app.metadataCache.getFileCache(file);
-    const body = stripFrontmatter(rawContent);
+    const { body, bodyLineOffset } = splitFrontmatter(rawContent);
     const folder = file.parent?.path === "/" ? "" : (file.parent?.path ?? "");
+
+    const headings1: string[] = [];
+    const headings2: string[] = [];
+    const headings3: string[] = [];
+    for (const h of cache?.headings ?? []) {
+      if (h.level === 1) headings1.push(h.heading);
+      else if (h.level === 2) headings2.push(h.heading);
+      else if (h.level === 3) headings3.push(h.heading);
+    }
 
     return createIndexedDocument({
       path: file.path,
@@ -209,6 +218,10 @@ export class VaultIndexStore {
       tags: extractTags(cache),
       properties: extractProperties(cache),
       body,
+      bodyLineOffset,
+      headings1,
+      headings2,
+      headings3,
       mtime: file.stat.mtime,
     });
   }

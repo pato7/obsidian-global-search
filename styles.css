@@ -312,3 +312,42 @@ body:not(.is-mobile) .ogs-modal.modal .modal-close-button {
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
+
+.ogs-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.ogs-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ogs-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 19px;
+  min-width: 19px;
+  padding: 0 5px;
+  border: none;
+  border-radius: var(--radius-s);
+  box-shadow: none;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+}
+
+.is-mobile .ogs-footer {
+  display: none;
+}
