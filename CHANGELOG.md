@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2027-01-01
+
+### Added
+- Diacritic-insensitive full-text search across note titles, filenames, paths, aliases, tags, frontmatter properties, and body content.
+- Live `#tag` autocomplete dropdown with diacritic-insensitive substring matching anywhere inside tag names (e.g. `#topanky` matches `#oblecenie/topanky`).
+- Clickable matching tag chips shown when typing plain search words (toggleable in settings).
+- Live `@property` autocomplete dropdown for frontmatter keys (grouping case and diacritic variants such as `datum`/`dátum` and `mam`/`Mám`) and property values (e.g. `@farba:black` matches `Matte Black-White`, `@farba:cierna` matches `Čierna`).
+- Quote support for multi-word phrases and property values (`@farba:"Rock Blue"`).
+- Accurate match highlighting preserving original accented characters in titles and snippets.
+- Lazy in-memory vault index with incremental updates on create, modify, delete, rename, and metadata changes.
+- Plugin settings tab for max results, max suggestions, plain-text tag chips, frontmatter search, ribbon icon, excluded folders, and manual index rebuild.
+- Unit test suite (`tests/search.test.ts`) using Node's built-in test runner.
