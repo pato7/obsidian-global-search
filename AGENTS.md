@@ -1,58 +1,51 @@
 # AGENTS.md — Obsidian Global Search
 
-Tento súbor slúži ako centrálny zdroj inštrukcií pre AI agentov pracujúcich na plugine **Global Search** (`obsidian-global-search`).
-Všeobecné pravidlá pre git, PR, verzie a backlog sa riadia podľa spoločného dokumentu `pato7/agent-instructions` (`AGENTS-workflow.md`).
+Central instructions for AI agents working on the **Global Search** Obsidian plugin (`obsidian-global-search`).
 
-## Nastavenia projektu
+## Project Settings
 
-| Premenná | Hodnota |
+| Variable | Value |
 |---|---|
-| `{PROD_URL}` | lokálny Obsidian plugin (`.obsidian/plugins/obsidian-global-search/`) |
-| `{SSH_HOST}` | `—` (lokálny Obsidian vault) |
-| `{SERVER_HOSTNAME}` | `—` |
-| `{PROJECT_PATH}` | `/home/pato/projects/obsidian-global-search` |
-| `{LOCAL_URL}` | `—` |
-| `{LOCAL_EXEC}` | `bash` |
-| `{TEST_CMD}` | `npm test` |
-| `{LINT_CMD}` | `npm run build` |
-| `{VERSION_SOURCE}` | `manifest.json` a `package.json` (`version`, musia byť zhodné) |
-| `{PROD_VERSION_CMD}` | `cat "/mnt/c/Users/pato/My Drive/Obsidian/.obsidian/plugins/obsidian-global-search/manifest.json"` |
-| `{WEB_LOCAL_ON_SERVER}` | `—` |
+| `PLUGIN_ID` | `obsidian-global-search` |
+| `SOURCE_DIR` | `src/` |
+| `BUILD_CMD` | `npm run build` (`tsc --noEmit -skipLibCheck && node esbuild.config.mjs production`) |
+| `TEST_CMD` | `npm test` (esbuild test bundle + `node --test dist-test/search.test.cjs`) |
+| `VERSION_SOURCE` | `manifest.json` and `package.json` (`version`, must match) |
+| `RELEASE_ASSETS` | `main.js`, `manifest.json`, `styles.css` |
 
-## Architektúra a pravidlá projektu
+## Architecture and Project Rules
 
-- **Plugin ID:** `obsidian-global-search`
-- **Zdrojový kód:** `src/` (TypeScript), bundlovaný cez `esbuild.config.mjs` do `main.js`.
-- **Štýly:** `styles.css` (výhradne Obsidian CSS premenné pre kompatibilitu s Light/Dark a Minimal témou).
-- **Bez runtime závislostí:** Výhradne Obsidian API (`obsidian`) a vlastná čistá TS logika.
-- **Texty v UI pluginu:** Všetky príkazy, popisy, nastavenia a placeholder texty sú v **angličtine** (pripravené pre Obsidian Community Plugins).
-- **Vyhľadávanie bez diakritiky:** Každé porovnanie textu, tagov, názvov properties aj hodnôt properties používa `normalizeText()` (`NFD` + odstránenie diakritiky + `toLowerCase()`). Zvýraznenie zhody v snippetoch však zachováva pôvodnú diakritiku.
-- **Tagy (`#`):** Substring zhoda kdekoľvek v tagu (`#topanky` / `#topánky` → `#oblecenie/topanky`). Pri bežnom texte bez `#`/`@` sa môžu zobraziť klikateľné návrhy zodpovedajúcich tagov (nastaviteľné).
-- **Properties (`@`):** Zoskupovanie kľúčov bez ohľadu na veľkosť písmen a diakritiku (`datum`/`dátum`, `mam`/`Mám`). Výber `@key:` prepne autocomplete priamo na hodnoty danej property s podporou substring vyhľadávania a úvodzoviek pre viacslovné hodnoty (`@farba:"Rock Blue"`).
-- **Len Markdown poznámky:** Indexovanie PDF, obrázkov (OCR) a Office dokumentov sa zámerne neimplementuje kvôli rýchlosti a pamäťovej náročnosti (rozhodnutie používateľa 1. 1. 2027).
-- **Inštalácia do lokálneho trezoru:** Po merge (alebo na lokálne otestovanie po `npm run build`) sa kopírujú `main.js`, `manifest.json` a `styles.css` do `/mnt/c/Users/pato/My Drive/Obsidian/.obsidian/plugins/obsidian-global-search/`. Súbor `community-plugins.json` agent neprepisuje, kým beží Obsidian.
-- **Interné verzionovanie:** Každý PR meniaci kód zvýši verziu v `manifest.json` aj `package.json` a pridá sekciu `## [X.Y.Z] - YYYY-MM-DD` do `CHANGELOG.md` (bez `[Unreleased]`). Žiadne git tagy ani GitHub Releases bez výslovnej požiadavky.
+- **Source code:** TypeScript in `src/`, bundled via `esbuild.config.mjs` into `main.js`.
+- **Styles:** `styles.css` using Obsidian CSS variables only (compatible with Light/Dark and Minimal themes).
+- **Zero runtime dependencies:** Uses only the Obsidian API (`obsidian`) and self-contained TypeScript modules.
+- **UI language:** All commands, descriptions, settings, notices, and placeholders are in **English** (ready for Obsidian Community Plugins).
+- **Diacritic-insensitive search:** All text, tag, property key, and property value comparisons use `normalizeText()` (`NFD` + strip combining diacritical marks + `toLowerCase()`). Highlight ranges preserve the original accented characters (both NFC and NFD).
+- **Tags (`#`):** Substring match anywhere inside the tag name (e.g. `#topanky` / `#topánky` matches `#oblecenie/topanky`). When typing plain text without `#`/`@`, matching clickable tag chips can be shown above the results (toggleable in settings).
+- **Properties (`@`):** Groups keys case- and diacritic-insensitively (e.g. `datum`/`dátum`, `mam`/`Mám`). Selecting `@key:` switches autocomplete directly to values for that property with diacritic-insensitive substring matching and quote support for multi-word values (`@color:"Rock Blue"`).
+- **Markdown notes only:** Indexing PDFs, images (OCR), and Office documents is intentionally excluded to keep the plugin fast and lightweight (user decision, 2027-01-01).
+- **Local vault deployment:** After building (`npm run build`), copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/obsidian-global-search/`. Do not edit `community-plugins.json` while Obsidian is running.
+- **Versioning:** Bump `version` in both `manifest.json` and `package.json` once per code PR, and add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` (no `[Unreleased]` section). Create git tags/GitHub Releases only when explicitly requested, using bare SemVer tags without a `v` prefix (e.g. `0.1.0`) for Obsidian/BRAT compatibility.
 
-## Workflow (skrátený súhrn)
+## Workflow Summary
 
-1. Pred začatím práce: `git status --short`, `git fetch --prune`, `git pull --ff-only`, kontrola `gh pr list --state open --author @me` a `gh issue list --state open`.
-2. Nikdy necommitovať priamo na `main` (okrem úvodného scaffold commitu pri založení repozitára).
-3. Pracovať vo vetve (`feat/...`, `fix/...`, `docs/...`, `chore/...`) a vytvoriť PR cez `gh pr create`. Najviac jeden otvorený PR na človeka.
-4. Pred PR musia prejsť `npm run build` (`tsc --noEmit` + esbuild) a `npm test`.
-5. Po pushi nechať lokálny checkout na vetve PR. Merge robí používateľ na GitHube.
-6. Komunikácia s používateľom po slovensky; commity a názvy vetiev po anglicky (`type(scope): description`).
+1. Before starting work: check `git status --short`, `git fetch --prune`, `git pull --ff-only`, and open PRs/issues (`gh pr list --state open --author @me`).
+2. Never commit directly to `main` (except the initial scaffold commit when creating the repository).
+3. Work on a feature/fix branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`) and open a PR with `gh pr create`. At most one open PR per contributor.
+4. Both `npm run build` and `npm test` must pass before opening or updating a PR.
+5. Keep the local checkout on the PR branch after pushing. The repository owner merges PRs on GitHub.
+6. Use English Conventional Commits (`type(scope): description`).
 
-## Oblasti kódu
+## Code Areas
 
-| Súbor | Zodpovednosť |
+| File | Responsibility |
 |---|---|
-| `src/normalize.ts` | Normalizácia diakritiky, mapovanie pozícií na pôvodný text pre zvýrazňovanie |
-| `src/fuzzy.ts` | Bounded Damerau-Levenshtein fuzzy vyhľadávanie pre toleranciu preklepov |
-| `src/query.ts` | Tokenizer a parser vyhľadávacieho dopytu, detekcia aktívneho `#`/`@` tokenu pod kurzorom |
-| `src/search.ts` | Matchovanie, skórovanie, snippet extrakcia, in-file search, návrhy pre tagy a properties |
-| `src/index-store.ts` | Lenivý in-memory index Obsidian trezoru s inkrementálnou aktualizáciou |
-| `src/modal.ts` | `GlobalSearchModal` (input, autocomplete dropdown, tag chips, výsledky, klávesnica) |
-| `src/in-file-modal.ts` | `InFileSearchModal` (vyhľadávanie po riadkoch a outline v otvorenej poznámke) |
-| `src/settings.ts` | Nastavenia pluginu a `GlobalSearchSettingTab` |
-| `src/main.ts` | Vstupný bod pluginu, príkazy, ikona v ribbon |
-| `tests/search.test.ts` | Jednotkové testy jadra vyhľadávania (`node:test`) |
+| `src/normalize.ts` | Diacritic normalization and original-string span mapping for accurate highlighting |
+| `src/fuzzy.ts` | Bounded Damerau-Levenshtein fuzzy matcher with tolerance presets and URL stripping |
+| `src/query.ts` | Query tokenizer/parser (quotes, `#tag`, `@property`, `-exclude`) and cursor token detection |
+| `src/search.ts` | Vault search, scoring (including H1/H2/H3 weights), snippet cleaning, in-file search, tag/property suggestions |
+| `src/index-store.ts` | Lazy in-memory Obsidian vault index with incremental updates |
+| `src/modal.ts` | `GlobalSearchModal` (input, autocomplete dropdown, tag chips, results, keyboard shortcuts) |
+| `src/in-file-modal.ts` | `InFileSearchModal` (line-by-line search and heading outline inside the active note) |
+| `src/settings.ts` | Plugin settings schema and `GlobalSearchSettingTab` |
+| `src/main.ts` | Plugin entry point, command registration, ribbon icon |
+| `tests/search.test.ts` | Unit tests for the search core (`node:test`) |
