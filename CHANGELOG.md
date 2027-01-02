@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.0] - 2027-01-02
 
 ### Added
-- Optional thumbnail preview images (`56×56`, lazy-loaded) on search result rows, matching common Obsidian conventions (frontmatter image properties such as `image`, `thumbnail`, `feature`, `cover`, `banner`, falling back to the first embedded image in the note body).
+- Optional thumbnail preview images (`64×64`, lazy-loaded) on search result rows, matching common Obsidian conventions (frontmatter image properties such as `image`, `thumbnail`, `feature`, `cover`, `banner`, falling back to the first embedded image in the note body).
 - Settings for thumbnails: enable/disable toggle, source selector (`Frontmatter, then first body image` / `Frontmatter only` / `First body image only`), customizable frontmatter property list, and toggle for external `http(s)` image URLs.
 - Search history (`A + B`): recent search chips shown when the input is empty (click to run, `×` to remove individual entries) and `Alt+↑` / `Alt+↓` keyboard cycling through the full history (preserving the current draft, without conflicting with `↑`/`↓` result navigation). Queries are saved only when opening a note, with settings for max history items (`0` to disable) and clearing history.
 
