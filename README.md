@@ -11,6 +11,7 @@ Fast, diacritic-insensitive full-text search plugin for Obsidian with live `#tag
 - **Configurable fuzzy typo tolerance** — presets `Off`, `Strict` *(default: skips 4-letter words to avoid false hits like `nike` ↔ `bike`)*, `Balanced`, and `Loose`. URLs are skipped during fuzzy indexing, and fuzzy matches are labeled with a `fuzzy` badge.
 - **In-file search** — command **Global Search: Search in current file** searches the active note line by line (with `-exclude`, fuzzy fallback, heading outline on empty query, and direct line jump/selection).
 - **Clean snippets & highlighting** — strips Markdown markers (`#`, `**`, embeds, simplifies `[[links]]`) before highlighting while preserving original accented characters (NFC and NFD).
+- **Optional thumbnail previews** — displays lazy-loaded `56×56` thumbnails from frontmatter properties (`image`, `thumbnail`, `feature`, `cover`, `banner` — customizable) and/or the first embedded image in the note body, with a toggle to disable external `http(s)` URLs.
 - **Keyboard-first workflow** — `↑`/`↓` navigate, `Tab`/`Enter` accept suggestion or open note at the matching line, `Ctrl+Enter` / `Cmd+Enter` open in a new tab, `Esc` dismisses dropdown then modal.
 - **Markdown only** — intentionally skips PDFs, images (OCR), and Office documents to stay fast and lightweight.
 

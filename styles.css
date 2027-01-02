@@ -257,8 +257,27 @@ body:not(.is-mobile) .ogs-modal.modal .modal-header-button {
   border-radius: var(--radius-s);
   cursor: pointer;
   display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.ogs-result-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.ogs-result-thumb {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: var(--radius-s);
+  object-fit: cover;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
 }
 
 .ogs-result-item.is-selected {

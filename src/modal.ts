@@ -9,6 +9,7 @@ import {
 import {
   SearchResult,
   findFirstMatchLine,
+  resolveThumbnailRef,
   searchDocuments,
   suggestPropertyKeys,
   suggestPropertyValues,
@@ -503,6 +504,34 @@ export class GlobalSearchModal extends Modal {
     this.renderResults(output.results);
   }
 
+  private resolveThumbnailUrl(result: SearchResult): string | null {
+    const settings = this.plugin.settings;
+    if (!settings.showThumbnails) return null;
+
+    const ref = resolveThumbnailRef(
+      result.doc,
+      settings.thumbnailSource,
+      settings.thumbnailProperties,
+      settings.allowExternalThumbnails
+    );
+    if (!ref) return null;
+    if (/^https?:\/\//i.test(ref)) {
+      return ref;
+    }
+
+    const linked = this.app.metadataCache.getFirstLinkpathDest(ref, result.doc.path);
+    if (linked) {
+      return this.app.vault.getResourcePath(linked);
+    }
+
+    const byPath = this.app.vault.getAbstractFileByPath(ref);
+    if (byPath instanceof TFile) {
+      return this.app.vault.getResourcePath(byPath);
+    }
+
+    return null;
+  }
+
   private renderResults(results: SearchResult[]): void {
     this.resultsEl.empty();
 
@@ -518,7 +547,9 @@ export class GlobalSearchModal extends Modal {
         item.addClass("is-selected");
       }
 
-      const header = item.createDiv({ cls: "ogs-result-header" });
+      const bodyEl = item.createDiv({ cls: "ogs-result-main" });
+
+      const header = bodyEl.createDiv({ cls: "ogs-result-header" });
       const titleEl = header.createDiv({ cls: "ogs-result-title" });
       const displayTitle = result.doc.title || result.doc.basename;
       appendHighlightedText(titleEl, displayTitle, result.titleRanges);
@@ -528,7 +559,7 @@ export class GlobalSearchModal extends Modal {
       }
 
       if (result.doc.title && result.doc.title !== result.doc.basename) {
-        item.createDiv({ cls: "ogs-result-filename", text: result.doc.basename });
+        bodyEl.createDiv({ cls: "ogs-result-filename", text: result.doc.basename });
       }
 
       // Matched property, tag & fuzzy badges
@@ -537,7 +568,7 @@ export class GlobalSearchModal extends Modal {
         result.matchedProperties.length > 0 ||
         result.matchedTags.length > 0
       ) {
-        const badges = item.createDiv({ cls: "ogs-result-badges" });
+        const badges = bodyEl.createDiv({ cls: "ogs-result-badges" });
         if (result.isFuzzy) {
           badges.createSpan({ cls: "ogs-badge ogs-badge-fuzzy", text: "fuzzy" });
         }
@@ -552,8 +583,25 @@ export class GlobalSearchModal extends Modal {
       }
 
       if (result.snippet) {
-        const snippetEl = item.createDiv({ cls: "ogs-result-snippet" });
+        const snippetEl = bodyEl.createDiv({ cls: "ogs-result-snippet" });
         appendHighlightedText(snippetEl, result.snippet, result.snippetRanges);
+      }
+
+      const thumbUrl = this.resolveThumbnailUrl(result);
+      if (thumbUrl) {
+        const thumbEl = item.createEl("img", {
+          cls: "ogs-result-thumb",
+          attr: {
+            src: thumbUrl,
+            alt: "",
+            loading: "lazy",
+            decoding: "async",
+            referrerpolicy: "no-referrer",
+          },
+        });
+        thumbEl.addEventListener("error", () => {
+          thumbEl.remove();
+        });
       }
 
       item.addEventListener("mousemove", (evt) => {

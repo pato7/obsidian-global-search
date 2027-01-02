@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2027-01-02
+
+### Added
+- Optional thumbnail preview images (`56×56`, lazy-loaded) on search result rows, matching common Obsidian conventions (frontmatter image properties such as `image`, `thumbnail`, `feature`, `cover`, `banner`, falling back to the first embedded image in the note body).
+- Settings for thumbnails: enable/disable toggle, source selector (`Frontmatter, then first body image` / `Frontmatter only` / `First body image only`), customizable frontmatter property list, and toggle for external `http(s)` image URLs.
+
 ## [0.1.1] - 2027-01-01
 
 ### Fixed

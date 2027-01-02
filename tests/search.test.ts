@@ -16,9 +16,12 @@ import {
 import {
   buildPropertyStats,
   buildTagStats,
+  cleanImageReference,
   createIndexedDocument,
+  extractFirstBodyImage,
   extractSnippet,
   findFirstMatchLine,
+  resolveThumbnailRef,
   searchDocuments,
   searchLinesInFile,
   splitFrontmatter,
@@ -520,4 +523,51 @@ test("searchLinesInFile supports outline, diacritics, exclusions, and fuzzy fall
     fuzzy.results[0].ranges.map((r) => fuzzy.results[0].text.slice(r.start, r.end)),
     ["topánkach"]
   );
+});
+
+test("thumbnail helpers extract frontmatter and body images and honor source settings", () => {
+  assert.equal(cleanImageReference("[[Attachments/hero.webp|300]]"), "Attachments/hero.webp");
+  assert.equal(cleanImageReference("strata_volks_ki_01_hero_setup.webp"), "strata_volks_ki_01_hero_setup.webp");
+  assert.equal(cleanImageReference("https://example.com/cover.jpg?w=800"), "https://example.com/cover.jpg?w=800");
+  assert.equal(cleanImageReference("[[SomeNote]]"), null);
+  assert.equal(cleanImageReference("doc.pdf"), null);
+  assert.equal(cleanImageReference("my%20photo.png"), "my photo.png");
+
+  // Ignores non-image embeds and picks first real image
+  assert.equal(
+    extractFirstBodyImage("![[OtherNote]]\n![[report.pdf]]\n![[Attachments/shoe.webp|400]]\n![](https://x.com/a.jpg)"),
+    "Attachments/shoe.webp"
+  );
+  assert.equal(
+    extractFirstBodyImage("Text only\n![Cover](https://cdn.example.com/hero.jpg)"),
+    "https://cdn.example.com/hero.jpg"
+  );
+  assert.equal(extractFirstBodyImage("![[OtherNote]]\nNo images here"), null);
+
+  const doc = createIndexedDocument({
+    path: "Gear/Shoe.md",
+    basename: "Shoe",
+    folder: "Gear",
+    title: "Shoe",
+    aliases: [],
+    tags: [],
+    properties: [{ key: "image", values: ["https://cdn.example.com/fm.jpg"] }],
+    body: "Intro\n![[Attachments/local.webp]]",
+    mtime: 1,
+  });
+
+  // Priority: frontmatter first, then body fallback
+  assert.equal(
+    resolveThumbnailRef(doc, "both", ["image", "cover"], true),
+    "https://cdn.example.com/fm.jpg"
+  );
+  // Blocking external URLs falls back to local body image when source is "both"
+  assert.equal(
+    resolveThumbnailRef(doc, "both", ["image", "cover"], false),
+    "Attachments/local.webp"
+  );
+  // Frontmatter only + no external URLs returns null
+  assert.equal(resolveThumbnailRef(doc, "frontmatter", ["image"], false), null);
+  // Body only returns local embed
+  assert.equal(resolveThumbnailRef(doc, "body", ["image"], true), "Attachments/local.webp");
 });

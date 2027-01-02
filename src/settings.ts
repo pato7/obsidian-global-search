@@ -1,5 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type { FuzzyTolerance } from "./fuzzy";
+import type { ThumbnailSource } from "./search";
 import type GlobalSearchPlugin from "./main";
 
 export interface GlobalSearchSettings {
@@ -10,6 +11,10 @@ export interface GlobalSearchSettings {
   showRibbonIcon: boolean;
   searchFrontmatter: boolean;
   fuzzyTolerance: FuzzyTolerance;
+  showThumbnails: boolean;
+  thumbnailSource: ThumbnailSource;
+  thumbnailProperties: string[];
+  allowExternalThumbnails: boolean;
 }
 
 export const DEFAULT_SETTINGS: GlobalSearchSettings = {
@@ -20,6 +25,10 @@ export const DEFAULT_SETTINGS: GlobalSearchSettings = {
   showRibbonIcon: true,
   searchFrontmatter: true,
   fuzzyTolerance: "strict",
+  showThumbnails: true,
+  thumbnailSource: "both",
+  thumbnailProperties: ["image", "thumbnail", "feature", "cover", "banner"],
+  allowExternalThumbnails: true,
 };
 
 export class GlobalSearchSettingTab extends PluginSettingTab {
@@ -106,6 +115,61 @@ export class GlobalSearchSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.fuzzyTolerance)
           .onChange(async (value) => {
             this.plugin.settings.fuzzyTolerance = value as FuzzyTolerance;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Show image thumbnails")
+      .setDesc("Display a small square preview image next to matching notes.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.showThumbnails)
+          .onChange(async (value) => {
+            this.plugin.settings.showThumbnails = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Thumbnail source")
+      .setDesc("Choose whether thumbnails come from frontmatter properties, the note body, or both.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("both", "Frontmatter, then first body image")
+          .addOption("frontmatter", "Frontmatter only")
+          .addOption("body", "First body image only")
+          .setValue(this.plugin.settings.thumbnailSource)
+          .onChange(async (value) => {
+            this.plugin.settings.thumbnailSource = value as ThumbnailSource;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Frontmatter image properties")
+      .setDesc("Comma-separated property names checked in order for thumbnail images.")
+      .addText((text) =>
+        text
+          .setPlaceholder("image, thumbnail, feature, cover, banner")
+          .setValue(this.plugin.settings.thumbnailProperties.join(", "))
+          .onChange(async (value) => {
+            this.plugin.settings.thumbnailProperties = value
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Allow external image URLs")
+      .setDesc("Load remote http(s) thumbnail URLs. Turn off to display only local vault images.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.allowExternalThumbnails)
+          .onChange(async (value) => {
+            this.plugin.settings.allowExternalThumbnails = value;
             await this.plugin.saveSettings();
           })
       );
