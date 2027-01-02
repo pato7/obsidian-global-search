@@ -498,7 +498,11 @@ export class GlobalSearchModal extends Modal {
     }
 
     this.historyChipsEl.removeClass("ogs-hidden");
-    this.historyChipsEl.createSpan({ cls: "ogs-chips-label", text: "Recent:" });
+    this.historyChipsEl.createSpan({
+      cls: "ogs-chips-label",
+      text: "Recent:",
+      attr: { title: "Click a recent search or press Alt+Up / Alt+Down to cycle history" },
+    });
 
     for (const entry of history.slice(0, 6)) {
       const chip = this.historyChipsEl.createDiv({ cls: "ogs-history-chip" });
