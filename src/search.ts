@@ -9,6 +9,14 @@ export interface IndexedProperty {
   normValues: string[];
 }
 
+export type ThumbnailSource = "both" | "frontmatter" | "body";
+
+export interface FrontmatterImageEntry {
+  key: string;
+  normKey: string;
+  ref: string;
+}
+
 export interface IndexedDocument {
   path: string;
   basename: string;
@@ -20,6 +28,8 @@ export interface IndexedDocument {
   body: string;
   bodyLineOffset: number;
   mtime: number;
+  frontmatterImages: FrontmatterImageEntry[];
+  bodyImage: string | null;
 
   // Precomputed normalized fields
   normPath: string;
@@ -225,6 +235,104 @@ export function findFirstMatchLine(
   return null;
 }
 
+const IMAGE_EXT_PATTERN = "png|jpe?g|webp|gif|avif|svg|bmp";
+const BODY_IMAGE_REGEX = new RegExp(
+  `!\\[\\[([^\\]|#]+\\.(?:${IMAGE_EXT_PATTERN}))(?:[#|][^\\]]*)?\\]\\]|!\\[[^\\]]*\\]\\(([^)\\s]+)(?:\\s+"[^"]*")?\\)`,
+  "i"
+);
+const IMAGE_URL_REGEX = /^https?:\/\//i;
+const IMAGE_EXT_ONLY_REGEX = new RegExp(`\\.(?:${IMAGE_EXT_PATTERN})(?:[?#].*)?$`, "i");
+
+/**
+ * Clean a raw frontmatter or markdown image reference into either an external
+ * URL or a vault-relative link target (stripping `[[...]]`, aliases, fragments,
+ * surrounding quotes, and angle brackets).
+ */
+export function cleanImageReference(raw: string): string | null {
+  let value = raw.trim();
+  if (!value) return null;
+
+  // Strip surrounding matching quotes or angle brackets.
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'")) ||
+    (value.startsWith("<") && value.endsWith(">"))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+
+  // Strip Obsidian embed/wikilink wrapper: ![[target|alias]] or [[target#frag|alias]]
+  const wikiMatch = /^!?\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]$/.exec(value);
+  if (wikiMatch) {
+    value = wikiMatch[1].trim();
+  }
+
+  if (!value) return null;
+  if (IMAGE_URL_REGEX.test(value)) {
+    return value;
+  }
+  if (!IMAGE_EXT_ONLY_REGEX.test(value)) {
+    return null;
+  }
+  try {
+    // Decode URL-encoded spaces in markdown links like `my%20image.png`.
+    if (value.includes("%")) {
+      value = decodeURIComponent(value);
+    }
+  } catch {
+    // Keep original string if malformed percent-encoding.
+  }
+  return value;
+}
+
+/**
+ * Find the first image embed (`![[file.webp]]` or `![alt](url_or_path)`) inside
+ * a Markdown note body, ignoring non-image embeds such as notes or PDFs.
+ */
+export function extractFirstBodyImage(body: string): string | null {
+  if (!body) return null;
+  const match = BODY_IMAGE_REGEX.exec(body);
+  if (!match) return null;
+  const raw = match[1] ?? match[2];
+  return raw ? cleanImageReference(raw) : null;
+}
+
+/**
+ * Pick the thumbnail reference for a document based on user preferences.
+ */
+export function resolveThumbnailRef(
+  doc: IndexedDocument,
+  source: ThumbnailSource,
+  propertyOrder: string[],
+  allowExternal: boolean
+): string | null {
+  const isAllowed = (ref: string | null): ref is string => {
+    if (!ref) return false;
+    if (IMAGE_URL_REGEX.test(ref)) return allowExternal;
+    return true;
+  };
+
+  if (source === "both" || source === "frontmatter") {
+    for (const rawKey of propertyOrder) {
+      const normKey = normalizeText(rawKey);
+      if (!normKey) continue;
+      for (const entry of doc.frontmatterImages) {
+        if (entry.normKey === normKey && isAllowed(entry.ref)) {
+          return entry.ref;
+        }
+      }
+    }
+  }
+
+  if (source === "both" || source === "body") {
+    if (isAllowed(doc.bodyImage)) {
+      return doc.bodyImage;
+    }
+  }
+
+  return null;
+}
+
 /**
  * Build an IndexedDocument with precomputed normalized search fields.
  */
@@ -241,6 +349,18 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
         normValues: values.map((v) => normalizeText(v)),
       };
     });
+
+  const frontmatterImages: FrontmatterImageEntry[] = [];
+  for (const prop of properties) {
+    for (const val of prop.values) {
+      const ref = cleanImageReference(val);
+      if (ref) {
+        frontmatterImages.push({ key: prop.key, normKey: prop.normKey, ref });
+        break;
+      }
+    }
+  }
+  const bodyImage = extractFirstBodyImage(raw.body);
 
   const propParts: string[] = [];
   for (const prop of properties) {
@@ -295,6 +415,8 @@ export function createIndexedDocument(raw: RawDocumentInput): IndexedDocument {
     body: raw.body,
     bodyLineOffset: raw.bodyLineOffset ?? 0,
     mtime: raw.mtime,
+    frontmatterImages,
+    bodyImage,
     normPath,
     normBasename,
     normTitle,

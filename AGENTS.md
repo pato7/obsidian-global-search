@@ -42,6 +42,7 @@ Central instructions for AI agents working on the **Global Search** Obsidian plu
 | `src/normalize.ts` | Diacritic normalization and original-string span mapping for accurate highlighting |
 | `src/fuzzy.ts` | Bounded Damerau-Levenshtein fuzzy matcher with tolerance presets and URL stripping |
 | `src/query.ts` | Query tokenizer/parser (quotes, `#tag`, `@property`, `-exclude`) and cursor token detection |
+| `src/history.ts` | Pure search history helpers (deduplication, cap, removal, `Alt+Up`/`Alt+Down` draft-preserving cycling) |
 | `src/search.ts` | Vault search, scoring (including H1/H2/H3 weights), snippet cleaning, in-file search, tag/property suggestions |
 | `src/index-store.ts` | Lazy in-memory Obsidian vault index with incremental updates |
 | `src/modal.ts` | `GlobalSearchModal` (input, autocomplete dropdown, tag chips, results, keyboard shortcuts) |
