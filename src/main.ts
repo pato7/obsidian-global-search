@@ -107,6 +107,13 @@ export default class GlobalSearchPlugin extends Plugin {
     if (loaded && loaded.fuzzyTolerance === undefined && loaded.fuzzySearch === false) {
       this.settings.fuzzyTolerance = "off";
     }
+    if (!Array.isArray(this.settings.searchHistory)) {
+      this.settings.searchHistory = [];
+    } else {
+      this.settings.searchHistory = this.settings.searchHistory
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .slice(0, Math.max(0, this.settings.maxHistoryItems));
+    }
   }
 
   async saveSettings(): Promise<void> {

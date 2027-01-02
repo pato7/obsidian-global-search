@@ -6,6 +6,7 @@ import {
   findBestFuzzyMatch,
   maxFuzzyDistance,
 } from "../src/fuzzy";
+import { addHistoryEntry, removeHistoryEntry, stepHistory } from "../src/history";
 import { findHighlightRanges, normalizeText } from "../src/normalize";
 import {
   applyTokenReplacement,
@@ -570,4 +571,36 @@ test("thumbnail helpers extract frontmatter and body images and honor source set
   assert.equal(resolveThumbnailRef(doc, "frontmatter", ["image"], false), null);
   // Body only returns local embed
   assert.equal(resolveThumbnailRef(doc, "body", ["image"], true), "Attachments/local.webp");
+});
+
+test("search history helpers deduplicate, cap, remove, and cycle preserving draft", () => {
+  let hist: string[] = [];
+  hist = addHistoryEntry(hist, "  #topanky  ", 3);
+  hist = addHistoryEntry(hist, "@farba:black", 3);
+  hist = addHistoryEntry(hist, "topánky", 3);
+  assert.deepEqual(hist, ["topánky", "@farba:black", "#topanky"]);
+
+  // Case-/diacritic-insensitive deduplication moves entry to front
+  hist = addHistoryEntry(hist, "TOPANKY", 3);
+  assert.deepEqual(hist, ["TOPANKY", "@farba:black", "#topanky"]);
+
+  // Cap enforced
+  hist = addHistoryEntry(hist, "bunda", 3);
+  assert.deepEqual(hist, ["bunda", "TOPANKY", "@farba:black"]);
+
+  // Disabled when maxItems is 0
+  assert.deepEqual(addHistoryEntry(hist, "anything", 0), []);
+
+  // Remove entry
+  assert.deepEqual(removeHistoryEntry(hist, "topánky"), ["bunda", "@farba:black"]);
+
+  // Cycle older -> older -> newer -> back to draft
+  const s1 = stepHistory(hist, -1, "", "draft query", "older");
+  assert.deepEqual(s1, { index: 0, draft: "draft query", query: "bunda" });
+  const s2 = stepHistory(hist, s1.index, s1.draft, s1.query, "older");
+  assert.deepEqual(s2, { index: 1, draft: "draft query", query: "TOPANKY" });
+  const s3 = stepHistory(hist, s2.index, s2.draft, s2.query, "newer");
+  assert.deepEqual(s3, { index: 0, draft: "draft query", query: "bunda" });
+  const s4 = stepHistory(hist, s3.index, s3.draft, s3.query, "newer");
+  assert.deepEqual(s4, { index: -1, draft: "", query: "draft query" });
 });

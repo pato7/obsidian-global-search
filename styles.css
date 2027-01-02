@@ -192,6 +192,79 @@ body:not(.is-mobile) .ogs-modal.modal .modal-header-button {
   flex-shrink: 0;
 }
 
+.ogs-history-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-primary-alt);
+  flex-shrink: 0;
+}
+
+.ogs-history-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  overflow: hidden;
+}
+
+.ogs-history-chip:hover {
+  background: var(--background-modifier-hover);
+}
+
+.ogs-modal button.ogs-history-chip-label,
+.ogs-modal button.ogs-history-chip-label:focus,
+.ogs-modal button.ogs-history-chip-label:focus-visible {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-weight: 400;
+  height: auto;
+  min-height: 0;
+  padding: 2px 6px 2px 9px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ogs-modal button.ogs-history-chip-remove,
+.ogs-modal button.ogs-history-chip-remove:focus,
+.ogs-modal button.ogs-history-chip-remove:focus-visible {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  height: auto;
+  min-height: 0;
+  width: 18px;
+  padding: 2px 5px 2px 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ogs-modal button.ogs-history-chip-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.ogs-modal button.ogs-history-chip-remove:hover {
+  color: var(--text-normal);
+  background: transparent;
+}
+
 .ogs-tag-chips {
   display: flex;
   flex-wrap: wrap;

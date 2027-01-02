@@ -15,6 +15,8 @@ export interface GlobalSearchSettings {
   thumbnailSource: ThumbnailSource;
   thumbnailProperties: string[];
   allowExternalThumbnails: boolean;
+  maxHistoryItems: number;
+  searchHistory: string[];
 }
 
 export const DEFAULT_SETTINGS: GlobalSearchSettings = {
@@ -29,6 +31,8 @@ export const DEFAULT_SETTINGS: GlobalSearchSettings = {
   thumbnailSource: "both",
   thumbnailProperties: ["image", "thumbnail", "feature", "cover", "banner"],
   allowExternalThumbnails: true,
+  maxHistoryItems: 20,
+  searchHistory: [],
 };
 
 export class GlobalSearchSettingTab extends PluginSettingTab {
@@ -201,6 +205,46 @@ export class GlobalSearchSettingTab extends PluginSettingTab {
               .filter((line) => line.length > 0);
             await this.plugin.saveSettings();
             this.plugin.indexStore.markExcludedDirty();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Maximum search history items")
+      .setDesc(
+        "Number of recent queries saved when opening a note (set to 0 to disable). Browse anytime with Alt+Up/Down."
+      )
+      .addText((text) =>
+        text
+          .setPlaceholder("20")
+          .setValue(String(this.plugin.settings.maxHistoryItems))
+          .onChange(async (value) => {
+            const parsed = Number.parseInt(value, 10);
+            if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 50) {
+              this.plugin.settings.maxHistoryItems = parsed;
+              this.plugin.settings.searchHistory =
+                parsed === 0
+                  ? []
+                  : this.plugin.settings.searchHistory.slice(0, parsed);
+              await this.plugin.saveSettings();
+            }
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Clear search history")
+      .setDesc(
+        `Currently storing ${this.plugin.settings.searchHistory.length} recent ${
+          this.plugin.settings.searchHistory.length === 1 ? "query" : "queries"
+        }.`
+      )
+      .addButton((button) =>
+        button
+          .setButtonText("Clear")
+          .setDisabled(this.plugin.settings.searchHistory.length === 0)
+          .onClick(async () => {
+            this.plugin.settings.searchHistory = [];
+            await this.plugin.saveSettings();
+            this.display();
           })
       );
 

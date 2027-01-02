@@ -1,4 +1,5 @@
 import { App, MarkdownView, Modal, TFile, setIcon } from "obsidian";
+import { addHistoryEntry, removeHistoryEntry, stepHistory } from "./history";
 import { TextRange, findHighlightRanges } from "./normalize";
 import {
   ActiveTokenInfo,
@@ -59,6 +60,7 @@ export class GlobalSearchModal extends Modal {
   private clearBtnEl!: HTMLButtonElement;
   private statusEl!: HTMLElement;
   private autocompleteEl!: HTMLElement;
+  private historyChipsEl!: HTMLElement;
   private tagChipsEl!: HTMLElement;
   private resultsEl!: HTMLElement;
 
@@ -66,6 +68,9 @@ export class GlobalSearchModal extends Modal {
   private autocompleteItems: AutocompleteItem[] = [];
   private autocompleteIndex = 0;
   private autocompleteDismissedForQuery: string | null = null;
+
+  private historyIndex = -1;
+  private historyDraft = "";
 
   private results: SearchResult[] = [];
   private resultIndex = 0;
@@ -111,6 +116,8 @@ export class GlobalSearchModal extends Modal {
     this.clearBtnEl.addEventListener("click", () => {
       this.inputEl.value = "";
       this.plugin.lastQuery = "";
+      this.historyIndex = -1;
+      this.historyDraft = "";
       this.autocompleteDismissedForQuery = null;
       this.inputEl.focus();
       this.refreshAll();
@@ -118,6 +125,9 @@ export class GlobalSearchModal extends Modal {
 
     // Autocomplete dropdown overlaid directly beneath input row
     this.autocompleteEl = inputAnchor.createDiv({ cls: "ogs-autocomplete ogs-hidden" });
+
+    // Recent search history chips (shown when query is empty)
+    this.historyChipsEl = contentEl.createDiv({ cls: "ogs-history-chips ogs-hidden" });
 
     // Optional matching tag quick-filter chips for plain text queries
     this.tagChipsEl = contentEl.createDiv({ cls: "ogs-tag-chips ogs-hidden" });
@@ -132,6 +142,7 @@ export class GlobalSearchModal extends Modal {
     const footerEl = contentEl.createDiv({ cls: "ogs-footer" });
     const hints: Array<[string, string]> = [
       ["↑↓", "Navigate"],
+      ["Alt+↑↓", "History"],
       ["↵", "Open"],
       ["Ctrl+↵", "New tab"],
       ["-term", "Exclude"],
@@ -152,6 +163,8 @@ export class GlobalSearchModal extends Modal {
     // Event bindings
     this.inputEl.addEventListener("input", () => {
       this.plugin.lastQuery = this.inputEl.value;
+      this.historyIndex = -1;
+      this.historyDraft = "";
       this.autocompleteDismissedForQuery = null;
       this.updateClearButton();
       this.updateAutocomplete();
@@ -471,6 +484,60 @@ export class GlobalSearchModal extends Modal {
     }
   }
 
+  private renderHistoryChips(rawQuery: string): void {
+    this.historyChipsEl.empty();
+
+    const history = this.plugin.settings.searchHistory;
+    if (
+      this.plugin.settings.maxHistoryItems <= 0 ||
+      history.length === 0 ||
+      rawQuery.trim().length > 0
+    ) {
+      this.historyChipsEl.addClass("ogs-hidden");
+      return;
+    }
+
+    this.historyChipsEl.removeClass("ogs-hidden");
+    this.historyChipsEl.createSpan({ cls: "ogs-chips-label", text: "Recent:" });
+
+    for (const entry of history.slice(0, 6)) {
+      const chip = this.historyChipsEl.createDiv({ cls: "ogs-history-chip" });
+      const labelBtn = chip.createEl("button", {
+        cls: "ogs-history-chip-label",
+        attr: { type: "button", title: entry },
+        text: entry,
+      });
+      labelBtn.addEventListener("mousedown", (evt) => {
+        evt.preventDefault();
+        this.inputEl.value = entry;
+        this.plugin.lastQuery = entry;
+        this.historyIndex = -1;
+        this.historyDraft = "";
+        this.autocompleteDismissedForQuery = null;
+        this.inputEl.setSelectionRange(entry.length, entry.length);
+        this.refreshAll();
+        this.inputEl.focus();
+      });
+
+      const removeBtn = chip.createEl("button", {
+        cls: "ogs-history-chip-remove clickable-icon",
+        attr: { type: "button", "aria-label": `Remove ${entry} from history` },
+      });
+      setIcon(removeBtn, "x");
+      removeBtn.addEventListener("mousedown", (evt) => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        this.plugin.settings.searchHistory = removeHistoryEntry(
+          this.plugin.settings.searchHistory,
+          entry
+        );
+        void this.plugin.saveSettings();
+        this.renderHistoryChips(this.inputEl.value);
+        this.inputEl.focus();
+      });
+    }
+  }
+
   private runSearch(): void {
     const progress = this.plugin.indexStore.getProgress();
     const rawQuery = this.inputEl.value;
@@ -486,6 +553,7 @@ export class GlobalSearchModal extends Modal {
     this.results = output.results;
     this.resultIndex = 0;
 
+    this.renderHistoryChips(rawQuery);
     this.renderTagChips(rawQuery, output.textTerms);
 
     if (!progress.indexing) {
@@ -633,6 +701,18 @@ export class GlobalSearchModal extends Modal {
   private async openResult(idx: number, newTab: boolean): Promise<void> {
     const result = this.results[idx];
     if (!result) return;
+
+    // Save non-empty queries only when a note is actually opened.
+    const currentQuery = this.inputEl.value.trim();
+    if (currentQuery && this.plugin.settings.maxHistoryItems > 0) {
+      this.plugin.settings.searchHistory = addHistoryEntry(
+        this.plugin.settings.searchHistory,
+        currentQuery,
+        this.plugin.settings.maxHistoryItems
+      );
+      void this.plugin.saveSettings();
+    }
+
     const abstract = this.app.vault.getAbstractFileByPath(result.doc.path);
     if (!(abstract instanceof TFile)) return;
     const leaf = this.app.workspace.getLeaf(newTab ? "tab" : false);
@@ -664,6 +744,30 @@ export class GlobalSearchModal extends Modal {
 
   private handleKeydown(evt: KeyboardEvent): void {
     if (evt.isComposing) return;
+
+    // Alt+Up / Alt+Down cycles through search history without conflicting with result navigation.
+    if (evt.altKey && !evt.ctrlKey && !evt.metaKey && (evt.key === "ArrowUp" || evt.key === "ArrowDown")) {
+      if (this.plugin.settings.maxHistoryItems > 0 && this.plugin.settings.searchHistory.length > 0) {
+        evt.preventDefault();
+        const next = stepHistory(
+          this.plugin.settings.searchHistory,
+          this.historyIndex,
+          this.historyDraft,
+          this.inputEl.value,
+          evt.key === "ArrowUp" ? "older" : "newer"
+        );
+        this.historyIndex = next.index;
+        this.historyDraft = next.draft;
+        this.inputEl.value = next.query;
+        this.plugin.lastQuery = next.query;
+        this.autocompleteDismissedForQuery = next.query;
+        this.inputEl.setSelectionRange(next.query.length, next.query.length);
+        this.hideAutocomplete();
+        this.updateClearButton();
+        this.runSearch();
+      }
+      return;
+    }
 
     if (this.isAutocompleteVisible()) {
       if (evt.key === "ArrowDown") {

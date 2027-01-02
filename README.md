@@ -12,6 +12,7 @@ Fast, diacritic-insensitive full-text search plugin for Obsidian with live `#tag
 - **In-file search** — command **Global Search: Search in current file** searches the active note line by line (with `-exclude`, fuzzy fallback, heading outline on empty query, and direct line jump/selection).
 - **Clean snippets & highlighting** — strips Markdown markers (`#`, `**`, embeds, simplifies `[[links]]`) before highlighting while preserving original accented characters (NFC and NFD).
 - **Optional thumbnail previews** — displays lazy-loaded `56×56` thumbnails from frontmatter properties (`image`, `thumbnail`, `feature`, `cover`, `banner` — customizable) and/or the first embedded image in the note body, with a toggle to disable external `http(s)` URLs.
+- **Search history** — clickable recent-search chips when the input is empty (with per-chip remove `×`) plus `Alt+↑` / `Alt+↓` cycling from anywhere while preserving your draft. Saved only when you open a note.
 - **Keyboard-first workflow** — `↑`/`↓` navigate, `Tab`/`Enter` accept suggestion or open note at the matching line, `Ctrl+Enter` / `Cmd+Enter` open in a new tab, `Esc` dismisses dropdown then modal.
 - **Markdown only** — intentionally skips PDFs, images (OCR), and Office documents to stay fast and lightweight.
 
